@@ -1,0 +1,35 @@
+[project]
+name = "highbarr"
+version = "0.1.0"
+description = "Filters Radarr and Sonarr import lists by ratings"
+readme = "README.md"
+license = { text = "GPL-3.0-only" }
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.2",
+    "httpx-socks>=0.5.1",
+    "httpx[socks]>=0.29.0",
+    "python-multipart>=0.0.34",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 200
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E701", "E702", "E731"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]

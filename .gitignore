@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db-*
+.env
+.pytest_cache/
+.ruff_cache/
+config/
+docs/superpowers/
+.keys
+MEMORY.md
+.playwright-mcp/

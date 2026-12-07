@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Highbarr Sign-In</title>
+<body style="font-family:sans-serif;padding:24px">Finishing sign-in. You can close this window.
+<script>
+if(window.opener){window.opener.postMessage({type:'hb-oauth',query:location.search},location.origin)}
+window.close();
+</script>
