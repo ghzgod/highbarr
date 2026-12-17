@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import random
 import re
 import time
 from datetime import datetime
@@ -101,6 +102,8 @@ class Engine:
         self.transports = transports or {}
         self.started = time.time()
         self.busy: set[str] = set()
+        self.exist_pending: dict[int, bool] = {}
+        self.lock = asyncio.Lock()  # one check or recheck at a time: both rewrite self.raw
         self.err: dict[str, str | None] = {"radarr": None, "sonarr": None}
         self.raw: dict[int, dict] = {}
         self.excl: dict[str, list[dict]] = {"radarr": [], "sonarr": []}
@@ -253,7 +256,12 @@ class Engine:
 
     async def check(self, trigger: str = "check"):
         """Read both apps, rescore, record verdict changes."""
+        async with self.lock:
+            await self._check(trigger)
+
+    async def _check(self, trigger: str):
         raw = {k: v for k, v in self.raw.items()}
+        read_apps: set[str] = set()
         for app in ("radarr", "sonarr"):
             ok = await self.refresh_meta(app)
             if not ok:
@@ -264,6 +272,7 @@ class Engine:
             if app == "radarr":
                 if not managed:
                     raw = {k: v for k, v in raw.items() if v["app"] != "radarr"}
+                    read_apps.add(app)
                     await self.sync_exclusions(app)
                     continue
                 try:
@@ -284,14 +293,22 @@ class Engine:
                 got = await self.read_sonarr(managed)
                 raw = {k: v for k, v in raw.items() if v["app"] != "sonarr"}
                 raw.update(got)
+            read_apps.add(app)
             await self.sync_exclusions(app)
-        await self.read_sources(raw)
+        read_native = await self.read_sources(raw)
+        for uid, on in self.exist_pending.items():
+            if uid in raw:
+                raw[uid] = {**raw[uid], "exist": on}
+        self.exist_pending = {}
         self.raw = raw
         self.db.put("cache_titles", list(raw.values()))
         now = time.time()
         first = {r["uid"] for r in self.rows() if r["last_checked"] is None}
         self.evaluate(trigger, notify_skip=first)
-        self.db.x("UPDATE lists SET last_checked=?", (now,))
+        native = {r["uid"] for r in self.db.q("SELECT uid FROM sources")}
+        for r in self.rows():
+            if r["uid"] in read_native or (r["uid"] not in native and r["app"] in read_apps):
+                self.db.x("UPDATE lists SET last_checked=? WHERE uid=?", (now, r["uid"]))
         for r in self.rows():
             n = sum(1 for m in self.titles.values() if r["uid"] in m["lists"])
             vs = [self.vd[(r["uid"], m["id"])][0] for m in self.titles.values() if r["uid"] in m["lists"] and (r["uid"], m["id"]) in self.vd]
@@ -299,9 +316,11 @@ class Engine:
             self.event("info", "ListCheck", f"Checked {b.get('name', r['slug'])}: {vs.count('c')} accepted, {vs.count('h')} rejected, {vs.count('w')} pending of {n}")
         await self.flush_notifications()
 
-    async def read_sources(self, raw: dict[int, dict]):
-        """Merge Highbarr-native sources into raw. Fetch at most every 6 hours; resolve new titles under one shared lookup cap."""
+    async def read_sources(self, raw: dict[int, dict]) -> set[int]:
+        """Merge Highbarr-native sources into raw. Fetch at most every 6 hours; resolve new titles under one shared lookup cap.
+        Returns the uids of the sources that were actually read this run."""
         budget = {"left": sources.LOOKUP_CAP}
+        read: set[int] = set()
         for src in self.db.q("SELECT * FROM sources ORDER BY uid"):
             uid, app = src["uid"], src["app"]
             a = self.arr(app)
@@ -309,6 +328,7 @@ class Engine:
                 continue
             cfg = json.loads(src["config"])
             entries = json.loads(src["entries"]) if src["entries"] else None
+            failed = False
             if entries is None or not src["next_fetch"] or time.time() >= src["next_fetch"]:
                 try:
                     got = await sources.fetch_entries(self.s["proxy"], self.db, uid, app, cfg)
@@ -317,14 +337,18 @@ class Engine:
                     self.db.x("UPDATE sources SET entries=?, last_fetch=?, next_fetch=? WHERE uid=?",
                               (json.dumps(entries), time.time(), sources.next_fetch(), uid))
                 except Exception as e:  # source offline: keep serving the last good entries
+                    failed = True
                     self.event("warn", "ListCheck", f"Could not read source for {src['name']}: {type(e).__name__}")
             if not entries:
+                if not failed:
+                    read.add(uid)
                 continue
             try:
                 found = await sources.resolve(self.db, a, entries, budget)
             except ArrError as e:
                 self.event("err", app.title(), str(e))
                 continue
+            read.add(uid)
             for rec in found:
                 rec = {**rec, "isExisting": bool(rec.get("id"))}
                 tid = rec["tmdbId"] if app == "radarr" else rec["tvdbId"]
@@ -338,12 +362,19 @@ class Engine:
             self.event("info", "ListCheck", f"Read {len(found)} of {len(entries)} entries from {src['name']}")
         if budget.get("deferred"):
             self.event("info", "ListCheck", f"Lookup cap reached, {budget['deferred']} titles wait for the next check")
+        return read
 
     async def read_sonarr(self, managed: dict[int, int]) -> dict[int, dict]:
         a = self.arr("sonarr")
         out: dict[int, dict] = {}
         sem = asyncio.Semaphore(4)
         for ext, uid in managed.items():
+            def add(key, make, uid=uid):
+                cur = out.get(key)
+                if cur is None:
+                    out[key] = make()
+                elif uid not in cur["lists"]:
+                    cur["lists"] = [*cur["lists"], uid]
             body = self.rl_body("sonarr", ext)
             if not body or not is_custom("sonarr", body) or not list_url(body):
                 continue
@@ -355,7 +386,7 @@ class Engine:
                 self.event("warn", "ListCheck", f"Could not read source for {body['name']}: {type(e).__name__}")
                 for k, v in self.raw.items():
                     if v["app"] == "sonarr" and uid in v["lists"]:
-                        out.setdefault(k, v)
+                        add(k, lambda v=v: {**v, "lists": [uid]})  # a copy, so later appends never touch self.raw
                 continue
 
             async def one(tvdb: int, fallback: str):
@@ -371,11 +402,7 @@ class Engine:
                         self.db.x("INSERT OR REPLACE INTO series_meta VALUES(?,?,?)", (tvdb, json.dumps(sv), time.time()))
                     return tvdb, sv or {"title": fallback}
             for tvdb, sv in await asyncio.gather(*[one(t, n) for t, n in items]):
-                cur = out.get(-tvdb)
-                if cur:
-                    cur["lists"].append(uid)
-                else:
-                    out[-tvdb] = norm_series(sv, [uid], tvdb)
+                add(-tvdb, lambda sv=sv, tvdb=tvdb: norm_series(sv, [uid], tvdb))
         return out
 
     async def sync_exclusions(self, app: str):
@@ -438,7 +465,7 @@ class Engine:
                     continue
                 key = (lr["uid"], uid)
                 prev = self.prev.get(key)
-                if prev and trigger != "recheck-all" and prev[0] == "h" and not s["recheck"] and trigger in ("check", "recheck"):
+                if prev and trigger != "recheck-all" and prev[0] == "h" and not s["recheck"] and trigger in ("check", "recheck"):  # recheck-user (explicit uids) always gets a fresh verdict
                     new_vd[key] = (prev[0], "Rejected, re-check is off", "")
                     continue
                 v, why, kind = verdict(m, B, s, uid in allowed, blocked.get(uid), prev[1] if prev else None, now=now)
@@ -452,7 +479,7 @@ class Engine:
                     ev = "r" if prev and prev[0] in ("h", "w") and v == "c" else ("x" if v == "b" else v)
                     if not (notify_skip and lr["uid"] in notify_skip):
                         hist.append((now, ev, uid, m["t"], m["y"], lr["uid"], why, lr["app"].title() if v == "c" else None))
-                    if not (notify_skip and lr["uid"] in notify_skip) and trigger in ("check", "recheck"):
+                    if not (notify_skip and lr["uid"] in notify_skip) and trigger in ("check", "recheck", "recheck-user"):
                         if v == "h":
                             notes.append(("held", m, why))
                         elif ev == "r":
@@ -462,9 +489,22 @@ class Engine:
             self.db.many("INSERT INTO history(ts,e,uid,title,year,list_uid,rule,sent_to) VALUES(?,?,?,?,?,?,?,?)", hist)
             self.db.many("INSERT OR REPLACE INTO verdicts(list_uid,uid,v,reason,first_seen,ts) VALUES(?,?,?,?,?,?)",
                          [(k[0], k[1], v[0], v[1], (self.prev.get(k) or (0, now))[1] or now, now) for k, v in new_vd.items()])
-            gone = [k for k in self.prev if k not in new_vd]
+            # a managed list that read 0 titles (expired token, outage) keeps its last verdicts instead of losing them
+            empty = {lr["uid"] for lr in self.rows() if not any(lr["uid"] in m["lists"] for m in titles.values())}
+            kept = {k for k in self.prev if k not in new_vd and k[0] in empty}
+            if trigger == "check":
+                for lu in sorted({k[0] for k in kept}):
+                    lr = self.row(lu)
+                    nm = (self.rl_body(lr["app"], lr["ext_id"]) or {}).get("name") or lr["slug"]
+                    self.event("warn", "ListCheck", f"{nm} read 0 titles, keeping its previous verdicts")
+            gone = [k for k in self.prev if k not in new_vd and k not in kept]
             self.db.many("DELETE FROM verdicts WHERE list_uid=? AND uid=?", gone)
-            self.prev = {k: (v[0], (self.prev.get(k) or (0, now))[1] or now) for k, v in new_vd.items()}
+            self.prev = {k: (v[0], (self.prev.get(k) or (0, now))[1] or now) for k, v in new_vd.items()} | {k: self.prev[k] for k in kept}
+        elif trigger == "settings":
+            # a changed bar must stick: the next scheduled check compares against these, not the old verdicts
+            self.db.many("INSERT OR REPLACE INTO verdicts(list_uid,uid,v,reason,first_seen,ts) VALUES(?,?,?,?,?,?)",
+                         [(k[0], k[1], v[0], v[1], (self.prev.get(k) or (0, now))[1] or now, now) for k, v in new_vd.items()])
+            self.prev = {**self.prev, **{k: (v[0], (self.prev.get(k) or (0, now))[1] or now) for k, v in new_vd.items()}}
         self.vd = new_vd
         self.pending_notes = getattr(self, "pending_notes", []) + notes
 
@@ -519,7 +559,8 @@ class Engine:
             self.set_exist({uid: False})
             return False
         await a.delete_from_library(lib, delete_files, exclude)
-        self.db.x("INSERT OR REPLACE INTO overrides VALUES(?,?,?)", (uid, "block", time.time()))
+        if exclude:
+            self.db.x("INSERT OR REPLACE INTO overrides VALUES(?,?,?)", (uid, "block", time.time()))
         how = [x for x, on in (("with its files", delete_files), ("added to exclusions", exclude)) if on]
         self.log_action("d", m, ", ".join([f"Deleted from {app.title()}", *how]), None)
         if exclude:
@@ -532,6 +573,8 @@ class Engine:
         for uid, on in flags.items():
             if uid in self.raw:
                 self.raw[uid]["exist"] = on
+        if self.lock.locked():  # a running check holds an older copy of raw: replay these when it saves
+            self.exist_pending.update(flags)
         self.db.put("cache_titles", list(self.raw.values()))
         self.evaluate("remove")
 
@@ -560,8 +603,16 @@ class Engine:
 
     async def recheck(self, uids: list[int] | None = None, trigger: str = "recheck"):
         """Refresh ratings for titles from the app's lookup, then rescore."""
+        async with self.lock:
+            await self._recheck(uids, trigger)
+
+    async def _recheck(self, uids: list[int] | None, trigger: str):
+        stamps = self.db.get("recheck_ts", {})
         if uids is None:
-            uids = list({k[1] for k, v in self.vd.items() if v[0] in ("h", "w")})[:100]
+            cand = {k[1] for k, v in self.vd.items() if v[0] in ("h", "w")}
+            uids = sorted(cand, key=lambda u: (stamps.get(str(u), 0), random.random()))[:100]
+        elif trigger == "recheck":
+            trigger = "recheck-user"
         sem = asyncio.Semaphore(4)
 
         async def one(uid: int):
@@ -581,6 +632,8 @@ class Engine:
                 except ArrError as e:
                     self.event("warn", "ReCheck", str(e))
         await asyncio.gather(*[one(u) for u in uids])
+        now = time.time()
+        self.db.put("recheck_ts", {**{k: t for k, t in stamps.items() if int(k) in self.raw}, **{str(u): now for u in uids}})
         self.db.put("cache_titles", list(self.raw.values()))
         self.evaluate(trigger)
         self.event("info", "ReCheck", f"Re-checked {len(uids)} titles")
@@ -633,7 +686,9 @@ class Engine:
                 name = src["name"]
             else:
                 cur = await a.get_list(row["ext_id"])
-                await a.put_list({**cur, auto_key(row["app"]): True})
+                orig = json.loads(row["orig"]) if row["orig"] else {}
+                ak = auto_key(row["app"])
+                await a.put_list({**cur, "enabled": orig.get("enabled", cur.get("enabled")), ak: orig.get(ak, cur.get(ak))})
                 name = cur["name"]
             self.db.x("UPDATE lists SET hb_id=NULL, hb_body=NULL WHERE uid=?", (uid,))
             self.event("info", "Filtering", f"Turned off filtering for {name} in {row['app'].title()}")
@@ -684,7 +739,8 @@ class Engine:
         url = (cfg.get("url") or "").strip()
         if not re.match(r"https?://", url):
             raise ValueError("The URL must start with http:// or https://")
-        n = max([abs(r["uid"]) for r in self.rows() if abs(r["uid"]) >= NATIVE_BASE] + [NATIVE_BASE - 1]) + 1
+        used = self.db.q("SELECT uid FROM lists UNION SELECT uid FROM sources UNION SELECT list_uid FROM history UNION SELECT list_uid FROM verdicts")
+        n = max([abs(r[0]) for r in used if r[0] is not None and abs(r[0]) >= NATIVE_BASE] + [NATIVE_BASE - 1]) + 1  # never reuse a deleted list's uid
         uid = n if app == "radarr" else -n
         cfg = {**cfg, "url": url}
         self.db.x("INSERT INTO sources(uid,app,name,config) VALUES(?,?,?,?)", (uid, app, name, json.dumps(cfg)))
@@ -733,9 +789,12 @@ class Engine:
                 out.append({"level": "err", "app": app, "msg": f"{app.title()} at {self.s[app + '_url']} isn't answering. Lists keep serving their last good result."})
             elif not self.arr(app).configured and app == "radarr":
                 out.append({"level": "warn", "app": app, "msg": "Radarr has no API key yet. Add it in Settings, Apps."})
-        exp = [b["name"] for b in self.meta["rl"]["radarr"] if list_status(b)[1] == "Trakt sign-in expired"]
+        # a disabled list Highbarr doesn't read is dead weight in Radarr, not a problem to nag about
+        used = {r["ext_id"] for r in self.rows() if r["app"] == "radarr"}
+        bad = [b for b in self.meta["rl"]["radarr"] if list_status(b)[1] == "Trakt sign-in expired" and (b.get("enabled") or b["id"] in used)]
+        exp = [b["name"] for b in bad]
         if exp:
-            exp_dates = sorted({f.get("value", "")[:10] for b in self.meta["rl"]["radarr"] for f in b.get("fields", []) if f["name"] == "expires" and f.get("value")})
+            exp_dates = sorted({f.get("value", "")[:10] for b in bad for f in b.get("fields", []) if f["name"] == "expires" and f.get("value")})
             since = f" on {fmt_date(exp_dates[0], self.s.get('date_format'))}" if len(exp_dates) == 1 else ""
             msg = f"Radarr reports {len(exp)} Trakt lists whose Trakt sign-in expired{since}. Highbarr can read them again once you sign in to Trakt in Radarr."
             out.append({"level": "warn", "app": "radarr", "msg": msg})

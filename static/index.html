@@ -203,7 +203,7 @@ body:has(#th-dark:checked) .dhead{background:#141414}
 .hrow .c{background:#e1e2e3}.hrow .h{background:#6b6f75}.hrow .w{box-shadow:inset 0 0 0 1px #c3c7cd;background:none}
 .hrow:hover i{filter:brightness(1.15)}
 .htip{position:absolute;z-index:3;display:none;padding:3px 8px;border-radius:3px;background:#fff;color:#333;font-size:12px;white-space:nowrap;pointer-events:none;transform:translateY(-130%)}
-.hbar{position:absolute;z-index:1;left:-4px;right:-4px;height:4px;margin-top:-2px;background:var(--theme);border-radius:2px;cursor:ns-resize}
+.hbar{position:absolute;z-index:1;left:-4px;right:-4px;height:4px;margin-top:-2px;background:var(--theme);border-radius:2px;cursor:ns-resize;touch-action:none}
 .hbar::before,.hbar::after{content:"";position:absolute;top:-9px;width:3px;height:22px;background:#e1e2e3;border-radius:2px}
 .hbar::before{left:0}.hbar::after{right:0}
 .hbar span{position:absolute;right:14px;top:-13px;padding:3px 10px;border-radius:3px;background:var(--theme);color:#1a0d05;font-size:13px;font-weight:bold;cursor:ns-resize}
@@ -822,7 +822,7 @@ body:has(#w5:checked) .wb5{display:inline-flex}
     </fieldset>
     <fieldset><legend>UI</legend>
       <div class="fg"><div class="fl">Theme</div><div class="fi"><select class="inp dd" id="g-theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select></div></div>
-      <div class="fg"><div class="fl">Short Date Format</div><div class="fi"><select class="inp dd" id="g-date"><option value="MMM D YYYY">Mar 25 2014</option><option value="D MMM YYYY">25 Mar 2014</option><option value="MM/DD/YYYY">03/25/2014</option><option value="YYYY-MM-DD">2014-03-25</option></select></div></div>
+      <div class="fg"><div class="fl">Short Date Format</div><div class="fi"><select class="inp dd" id="g-date"><option value="MMM D YYYY">Mar 25, 2014</option><option value="D MMM YYYY">25 Mar 2014</option><option value="MM/DD/YYYY">03/25/2014</option><option value="YYYY-MM-DD">2014-03-25</option></select></div></div>
       <div class="fg"><div class="fl">Show Relative Dates</div><div class="fi"><div class="chk"><span class="cb on" id="g-rel"></span>Show Today, Yesterday and "3 hours ago"</div></div></div>
     </fieldset>
   </div>
@@ -1086,7 +1086,7 @@ let ST=null,T=[],byId=new Map(),BARS={},LISTS={},LORDER=[],RL=[],W={},CONF=1000;
 const PRIOR=6;
 const cap=s=>s?s[0].toUpperCase()+s.slice(1):'';
 const human=s=>String(s||'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,c=>c.toUpperCase());
-const appn=L=>cap((LISTS[L]||{app:'radarr'}).app);
+const appn=L=>esc(cap((LISTS[L]||{app:'radarr'}).app));
 /* one in-flight copy per change request; the button that sent it waits */
 const INFL=new Map();let LASTBTN=null,LASTT=0;document.addEventListener('click',e=>{LASTBTN=e.target.closest('button,a.btn,a.tb');LASTT=Date.now()},true);
 function api(path,body,method){if(body===undefined&&!method)return apiRaw(path);
@@ -1129,9 +1129,10 @@ const setCb=(id,on)=>$('#'+id).classList.toggle('on',!!on);
 /* verdicts and scores come from the server; only the bar-preview slider re-decides a score-line verdict */
 const barMin={};
 const titleMatch=(t,p)=>{p=p.trim();return !!p&&new RegExp(p.split('*').map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('.*'),'i').test(t||'')};
-function verdict(m,L,minOverride){const d=m.vd[L]||['w','Not checked yet',''],min=minOverride??barMin[L];
+function verdict(m,L,minOverride){const d=m.vd[L]||['w','Not checked yet',''],min=minOverride;
   if(d[2]==='score'&&min!=null&&m.s!=null)return m.s<min?{v:'h',r:'Score '+m.s.toFixed(1)+', under '+min.toFixed(1)}:{v:'c',r:'Score '+m.s.toFixed(1)};
   return{v:d[0],r:d[1]}}
+const pv=L=>unsaved(L)?barMin[L]:undefined,dpv=L=>L===cur&&$('#v-detail').checked?pv(L):undefined,fm=v=>Number.isInteger(Math.round(v*1e6)/1e5)?(+v).toFixed(1):String(Math.round(v*100)/100);
 const poster=id=>byId.get(id)?.poster||'';
 const bigPoster=m=>(m.poster||'').replace('/w185/','/w342/');
 function parts(m){const p=[];if(m.imdb)p.push(['IMDb',m.imdb]);if(m.tmdb)p.push(['TMDb',m.tmdb]);if(m.rt)p.push(['Rotten Tomatoes',m.rt/10]);if(m.mc)p.push(['Metacritic',m.mc/10]);return p}
@@ -1160,7 +1161,7 @@ function setState(){
   const s=ST.state==='empty'&&down?'err':ST.state;
   $('#st-'+s).checked=true;$('#th-'+(ST.settings.theme||'auto')).checked=true;
   const app=ST.errapp||'Radarr',other=app==='Radarr'?'Show':'Movie',mine=app==='Radarr'?'Movie':'Show';
-  $('#erralert').innerHTML=ST.errapp?`<b>${app} can't be reached.</b> ${mine} lists keep serving the last good result. ${other} lists are fine.`:`<b>Radarr isn't connected.</b> Add its address and API key in Settings, Apps.`;
+  $('#erralert').innerHTML=ST.errapp?`<b>${esc(app)} can't be reached.</b> ${mine} lists keep serving the last good result. ${other} lists are fine.`:`<b>Radarr isn't connected.</b> Add its address and API key in Settings, Apps.`;
   $('#sysbadge').textContent=ST.health_n;
   const n=c.radarr.lists;$('#emptynote').textContent=c.radarr.ok?`Radarr has ${n} import list${n===1?'':'s'}. Choose which ones Highbarr should filter.`:'Choose the lists Highbarr should filter once Radarr is connected.';
   $('#listsnote').textContent=ST.conns.sonarr.lists?'Read live from Radarr and Sonarr. Any list added in either shows up here with the same rating profiles.':'Read live from Radarr. Sonarr has no import lists yet; any list added there shows up here with the same rating profiles.'}
@@ -1176,11 +1177,11 @@ async function load(force){
   onView();
   clearTimeout(loadTimer);if(ST.busy.length)loadTimer=setTimeout(()=>load().catch(()=>{}),4000)}
 async function watch(msg){for(let i=0;i<300;i++){await sleep(1500);await load();if(!ST.busy.length)break}toast(msg||'Done')}
-async function checkAll(u){try{toast(u!=null&&LISTS[u]?'Checking '+short(LISTS[u].n):'Checking '+(LORDER.length===1?'1 list':LORDER.length+' lists'));await api('/api/check',{});await sleep(800);await load();watch('Check finished')}catch(e){fail(e)}}
+async function checkAll(){try{toast('Checking all lists');await api('/api/check',{});await sleep(800);await load();watch('Check finished')}catch(e){fail(e)}}
 /* ---------- Lists index + nav ---------- */
 function renderLists(){
   $('#listsbody').innerHTML=LORDER.map((L,i)=>{const s=stats(L),p=(s.n?s.c/s.n*100:0).toFixed(1),lr=LISTS[L].last_read;
-    return `<tr class="go" onclick="openList(${L})"><td><a>${esc(short(LISTS[L].n))}</a></td><td><span class="lbl ${LISTS[L].app}">${appn(L)}</span></td><td class="hm">${hbLbl(LISTS[L])}</td><td class="hm">${esc(LISTS[L].bar)}</td><td>${s.n?`<div class="prog"><div class="bar5"><i style="width:${p}%"></i></div><b>${s.c} / ${s.n}</b></div>`:`<span class="mut">${s.x?'All in library':'Empty'}</span>`}</td><td class="r hs">${s.h}</td><td class="r hs">${s.w}</td><td class="r hs">${s.x}</td><td class="hs mut">${LISTS[L].hb?(lr?`${appn(L)}, ${ago(lr)}`:'<span class="mut">Never</span>'):''}</td><td class="hs mut">${ago(LISTS[L].last)}</td><td class="r"><button class="icb" title="Check now" onclick="event.stopPropagation();checkAll(${L})">${I('sync')}</button></td></tr>`}).join('');
+    return `<tr class="go" onclick="openList(${L})"><td><a>${esc(short(LISTS[L].n))}</a></td><td><span class="lbl ${LISTS[L].app}">${appn(L)}</span></td><td class="hm">${hbLbl(LISTS[L])}</td><td class="hm">${esc(LISTS[L].bar)}</td><td>${s.n?`<div class="prog"><div class="bar5"><i style="width:${p}%"></i></div><b>${s.c} / ${s.n}</b></div>`:`<span class="mut">${s.x?'All in library':'Empty'}</span>`}</td><td class="r hs">${s.h}</td><td class="r hs">${s.w}</td><td class="r hs">${s.x}</td><td class="hs mut">${LISTS[L].hb?(lr?`${appn(L)}, ${ago(lr)}`:'<span class="mut">Never</span>'):''}</td><td class="hs mut">${ago(LISTS[L].last)}</td><td class="r"><button class="icb" title="Check all lists now" onclick="event.stopPropagation();checkAll()">${I('sync')}</button></td></tr>`}).join('');
   $('#navlists').innerHTML=LORDER.map(L=>`<label class="child c-list" data-l="${L}" onclick="openList(${L})" title="${esc(short(LISTS[L].n))}">${esc(short(LISTS[L].n))}</label>`).join('')+'<a class="child" href="#addlist">Add List</a>';
   $$('.c-list').forEach(e=>e.classList.toggle('cur',+e.dataset.l===cur));
 }
@@ -1197,7 +1198,7 @@ function openList(L,keep,fromUrl){cur=L;if(!keep){$('#v-detail').checked=true;$(
   $$('.c-list').forEach(e=>e.classList.toggle('cur',+e.dataset.l===L));
   $('#dname').textContent=short(LISTS[L].n);
   $('#dlbls').innerHTML=`<span class="lbl big ${LISTS[L].app}">${appn(L)}</span><span class="lbl big">Rating Profile: ${esc(LISTS[L].bar)}</span>${hbLbl(LISTS[L]).replace('class="lbl ','class="lbl big ')}${LISTS[L].type&&LISTS[L].type!=='Custom Lists'?`<span class="lbl big">${esc(LISTS[L].type)}</span>`:''}${LISTS[L].profile?`<span class="lbl big">${esc(LISTS[L].profile)}</span>`:''}`;
-  appLabels();buildChart();setBar(barMin[L]??(BARS[LISTS[L].bar]||{min:5}).min);renderTitles();if(!keep)scrollTo(0,0)}
+  appLabels();buildChart();unsaved(L)?setBar(barMin[L],1):setBar(savedMin(L));renderTitles();if(!keep)scrollTo(0,0)}
 function hash(n){let h=0;for(const c of String(n))h=(h*31+c.charCodeAt(0))>>>0;return h}
 /* score histogram: one row per half point, 10 at the top, so raising the line raises the bar */
 function buildChart(){const ch=$('#chart');ch.querySelectorAll('.hrow,.htip').forEach(e=>e.remove());
@@ -1207,31 +1208,31 @@ function buildChart(){const ch=$('#chart');ch.querySelectorAll('.hrow,.htip').fo
     tip.textContent=r.dataset.n;tip.style.display='block';tip.style.left=Math.min(e.clientX-b.left+12,b.width-tip.offsetWidth)+'px';tip.style.top=(e.clientY-b.top)+'px'};
   ch.onmouseleave=()=>tip.style.display='none'}
 function drawHist(){const bins=Array.from({length:20},()=>({c:0,h:0,w:0}));
-  inList(cur).forEach(m=>{if(m.s==null)return;const v=verdict(m,cur).v;if(v==='b')return;bins[Math.min(19,Math.floor(m.s*2))][v==='c'?'c':v==='w'?'w':'h']++});
+  inList(cur).forEach(m=>{if(m.s==null)return;const v=verdict(m,cur,pv(cur)).v;if(v==='b')return;bins[Math.min(19,Math.floor(m.s*2))][v==='c'?'c':v==='w'?'w':'h']++});
   const max=Math.max(1,...bins.map(x=>x.c+x.h+x.w));
   $$('#chart .hrow').forEach(r=>{const x=bins[+r.dataset.b],n=x.c+x.h+x.w,lo=(+r.dataset.b)/2;
     r.innerHTML=['c','h','w'].filter(k=>x[k]).map(k=>`<i class="${k}" style="width:${x[k]/max*100}%"></i>`).join('');
     r.dataset.n=n?`${lo.toFixed(1)} to ${(lo+.4).toFixed(1)}: ${n} title${n>1?'s':''}${x.c?`, ${x.c} accepted`:''}${x.h?`, ${x.h} rejected`:''}${x.w?`, ${x.w} pending`:''}`:''})}
-function setBar(v){v=Math.max(0,Math.min(9.5,Math.round(v*10)/10));barMin[cur]=v;
-  const bar=$('#hbar');bar.style.top=(100-v*10)+'%';$('#hv').textContent='Score '+v.toFixed(1);bar.setAttribute('aria-valuenow',v);
+function setBar(v,user){if(user){v=Math.max(0,Math.min(9.5,Math.round(v*10)/10));barMin[cur]=v}else v=Math.max(0,Math.min(10,v));
+  const bar=$('#hbar');bar.style.top=(100-v*10)+'%';$('#hv').textContent='Score '+fm(v);bar.setAttribute('aria-valuenow',v);
   drawHist();
-  barPending();const s=stats(cur);$('#dacc').innerHTML=s.n?`${fmt(s.c)} / ${fmt(s.n)}`:'<span class="none">None new</span>';$('#held').innerHTML=s.h+(s.xh?`<small class="xl">plus ${s.xh} already in library</small>`:'');$('#waiting').textContent=s.w;$('#inradarr').textContent=s.x;
+  barPending();const s=stats(cur,pv(cur));$('#dacc').innerHTML=s.n?`${fmt(s.c)} / ${fmt(s.n)}`:'<span class="none">None new</span>';$('#held').innerHTML=s.h+(s.xh?`<small class="xl">plus ${s.xh} already in library</small>`:'');$('#waiting').textContent=s.w;$('#inradarr').textContent=s.x;
   const l=LISTS[cur];$$('.st-hb').forEach(e=>e.style.display=l.hb?'':'none');$('#readat').textContent=l.last_read?ago(l.last_read):'Never';$('#addedn').textContent=l.added_n||0}
 (function(){const bar=$('#hbar'),chart=$('#chart');let drag=false;
   bar.addEventListener('pointerdown',e=>{drag=true;bar.setPointerCapture(e.pointerId)});
-  bar.addEventListener('pointermove',e=>{if(!drag)return;const b=chart.getBoundingClientRect();setBar(10-((e.clientY-b.top)/b.height)*10)});
-  bar.addEventListener('pointerup',()=>{if(drag){drag=false;renderTitles();renderSide()}});
-  bar.addEventListener('keydown',e=>{const v=+bar.getAttribute('aria-valuenow');if(e.key==='Escape'&&unsaved(cur)){resetBar();e.preventDefault();return}if(e.key==='ArrowUp'||e.key==='ArrowDown'){setBar(v+(e.key==='ArrowUp'?.1:-.1));renderTitles();renderSide();e.preventDefault()}})})();
+  bar.addEventListener('pointermove',e=>{if(!drag)return;const b=chart.getBoundingClientRect();setBar(10-((e.clientY-b.top)/b.height)*10,1)});
+  const end=()=>{if(drag){drag=false;renderTitles();renderSide()}};bar.addEventListener('pointerup',end);bar.addEventListener('pointercancel',end);
+  bar.addEventListener('keydown',e=>{const v=+bar.getAttribute('aria-valuenow');if(e.key==='Escape'&&unsaved(cur)){resetBar();e.preventDefault();return}if(e.key==='ArrowUp'||e.key==='ArrowDown'){setBar(v+(e.key==='ArrowUp'?.1:-.1),1);renderTitles();renderSide();e.preventDefault()}})})();
 /* a dragged bar is a preview until saved; Reset puts it back */
 const savedMin=L=>(BARS[(LISTS[L]||{}).bar]||{min:5}).min;
-const unsaved=L=>LISTS[L]&&barMin[L]!==undefined&&Math.abs(barMin[L]-savedMin(L))>=.05;
+const unsaved=L=>LISTS[L]&&barMin[L]!==undefined&&Math.abs(barMin[L]-savedMin(L))>.001;
 function barPending(){const L=cur,on=unsaved(L),el=$('#barpend');el.classList.toggle('on',!!on);if(!on)return;
-  const B=LISTS[L].bar,n=(BARS[B]?.lists||[]).length,c=stats(L),v=barMin[L];
-  $('#barpend-t').innerHTML=`<b>Not saved.</b> ${esc(B)} is set to ${savedMin(L).toFixed(1)}. At ${v.toFixed(1)}, ${c.c} of ${c.n} would be accepted.${n>1?` Saving changes ${esc(B)} for all ${n} lists that use it.`:''}`;
+  const B=LISTS[L].bar,n=(BARS[B]?.lists||[]).length,c=stats(L,pv(L)),v=barMin[L];
+  $('#barpend-t').innerHTML=`<b>Not saved.</b> ${esc(B)} is set to ${fm(savedMin(L))}. At ${fm(v)}, ${c.c} of ${c.n} would be accepted.${n>1?` Saving changes ${esc(B)} for all ${n} lists that use it.`:''}`;
   $('#barpend-save').textContent='Save to '+B}
-function resetBar(){setBar(savedMin(cur));delete barMin[cur];barPending();renderTitles();renderSide()}
+function resetBar(){delete barMin[cur];setBar(savedMin(cur));barPending();renderTitles();renderSide()}
 async function saveBarMin(){const L=cur,B=LISTS[L].bar,v=barMin[L];
-  try{await api('/api/bars',{...BARS[B],name:B,old:B,min:v});Object.keys(barMin).forEach(k=>{if(LISTS[k]&&LISTS[k].bar===B)delete barMin[k]});await load();openList(L,true);toast(`${B} saved at ${v.toFixed(1)}`)}catch(e){fail(e)}}
+  try{await api('/api/bars',{...BARS[B],name:B,old:B,min:v});Object.keys(barMin).forEach(k=>{if(LISTS[k]&&LISTS[k].bar===B)delete barMin[k]});await load();openList(L,true);toast(`${B} saved at ${fm(v)}`)}catch(e){fail(e)}}
 addEventListener('beforeunload',e=>{if(Object.keys(barMin).some(unsaved)){e.preventDefault();e.returnValue=''}});
 /* every page has its own address, like Radarr, so refresh and Back keep your place */
 const ROUTES={'v-lists':'/','v-bars':'/profiles','v-held':'/rejected','v-hist':'/history','v-set':'/settings/apps','v-ilists':'/settings/importlists','v-connect':'/settings/connect','v-general':'/settings/general'};
@@ -1244,11 +1245,11 @@ function route(){const p=location.pathname.slice(BASE.length).replace(/\/$/,'')|
 addEventListener('popstate',()=>{if(ST)route()});
 /* sort, filter */
 const SORTS=[['title','Title'],['year','Year'],['score','Highbarr Score'],['imdb','IMDb Rating'],['tmdb','TMDb Rating'],['rt','Rotten Tomatoes'],['mc','Metacritic'],['votes','IMDb Votes'],['runtime','Runtime'],['cert','Certification'],['verdict','Verdict']];
-const sval={title:m=>m.sort.toLowerCase(),year:m=>m.y||0,score:m=>m.s??-1,imdb:m=>m.imdb,tmdb:m=>m.tmdb,rt:m=>m.rt,mc:m=>m.mc,votes:m=>m.iv,runtime:m=>m.run,cert:m=>m.cert,verdict:m=>'hwbc'.indexOf(verdict(m,cur).v)};
+const sval={title:m=>m.sort.toLowerCase(),year:m=>m.y||0,score:m=>m.s??-1,imdb:m=>m.imdb,tmdb:m=>m.tmdb,rt:m=>m.rt,mc:m=>m.mc,votes:m=>m.iv,runtime:m=>m.run,cert:m=>m.cert,verdict:m=>'hwbc'.indexOf(verdict(m,cur,pv(cur)).v)};
 const FILTERS=[['all','All'],['new','New Only'],['lib','In Library'],['c','Accepted'],['h','Rejected'],['w','Pending'],['b','Excluded']];
 const FKEYS={title:['Title',['contains','is']],year:['Year',['gte','lte','is']],score:['Highbarr Score',['gte','lte']],votes:['IMDb Votes',['gte','lte']],runtime:['Runtime',['gte','lte']],genre:['Genre',['contains','not contains']],cert:['Certification',['is']],lang:['Original Language',['is']],verdict:['Verdict',['is']]};
 const OPS={contains:'contains','not contains':'does not contain',is:'is',gte:'is at least',lte:'is at most'};
-function fget(m,k){return{title:m.t,year:m.y,score:m.s??0,votes:m.iv,runtime:m.run,genre:m.g,cert:m.cert,lang:m.lang,verdict:VL[verdict(m,cur).v][0]}[k]}
+function fget(m,k){return{title:m.t,year:m.y,score:m.s??0,votes:m.iv,runtime:m.run,genre:m.g,cert:m.cert,lang:m.lang,verdict:VL[verdict(m,cur,pv(cur)).v][0]}[k]}
 function ftest(m,[k,op,val]){const x=fget(m,k);
   if(op==='contains')return Array.isArray(x)?x.some(g=>g.toLowerCase().includes(val.toLowerCase())):String(x).toLowerCase().includes(val.toLowerCase());
   if(op==='not contains')return Array.isArray(x)?!x.some(g=>g.toLowerCase().includes(val.toLowerCase())):!String(x).toLowerCase().includes(val.toLowerCase());
@@ -1258,7 +1259,7 @@ function rows(){let r=inList(cur);
   if(S.filter.startsWith('cf:')){const f=customs[+S.filter.slice(3)];if(f)r=r.filter(m=>f.rules.every(x=>ftest(m,x)))}
   else if(S.filter==='new')r=r.filter(m=>!m.exist);
   else if(S.filter==='lib')r=r.filter(m=>m.exist);
-  else if(S.filter!=='all')r=r.filter(m=>verdict(m,cur).v===S.filter);
+  else if(S.filter!=='all')r=r.filter(m=>verdict(m,cur,pv(cur)).v===S.filter);
   const f=sval[S.sort];return r.sort((a,b)=>{const x=f(a),y=f(b);return(x<y?-1:x>y?1:a.sort.localeCompare(b.sort))*S.dir})}
 function menuItems(el,items,onKey,curKey,extra=''){$(el).innerHTML=items.map(([k,l,ic])=>`<button class="${k===curKey?'on':''}" data-k="${k}">${ic?I(ic):''}${esc(l)}<svg class="i ck"><use href="#check"/></svg></button>`).join('')+extra;
   $(el).querySelectorAll('button[data-k]').forEach(b=>b.onclick=()=>{const d=b.closest('details');onKey(b.dataset.k);if(d)d.open=false})}
@@ -1279,7 +1280,7 @@ function cell(m,k,vd){switch(k){
   case'votes':return fmt(m.iv);case'runtime':return rtime(m.run);case'cert':return esc(m.cert);case'genres':return esc(m.g.slice(0,3).join(', '));
   case'verdict':return vlabel(vd.v);case'reason':return`<span class="mut rsn" title="${esc(vd.r)}">${esc(vd.r)}</span>`;
   case'actions':return vd.v==='c'?`<button class="btn sm" onclick="event.stopPropagation();act('block',${m.id})">Exclude</button>`:`<button class="btn sm" onclick="event.stopPropagation();act('allow',${m.id})">Allow</button>`}}
-function letter(m){const c=m.sort[0].toUpperCase();return/[A-Z]/.test(c)?c:'#'}
+function letter(m){const c=((m.sort||'')[0]||'#').toUpperCase();return/[A-Z]/.test(c)?c:'#'}
 function renderTitles(){localStorage.hbS=JSON.stringify(Object.fromEntries(SKEEP.map(n=>[n,S[n]])));const r=rows();S.ids=r.map(m=>m.id);{const v=new Set(S.ids);[...selected].forEach(i=>v.has(i)||selected.delete(i))}const firsts={};
   if(S.sort==='title')r.forEach(m=>{const l=letter(m);if(!(l in firsts))firsts[l]=m.id});
   const dl=m=>firsts[letter(m)]===m.id?` data-l="${letter(m)}"`:'';
@@ -1288,21 +1289,21 @@ function renderTitles(){localStorage.hbS=JSON.stringify(Object.fromEntries(SKEEP
   if(!r.length)h='<div class="none"><h2>No titles match</h2><p>Change the filter to see more.</p></div>';
   else if(S.view==='table'){const cs=COLS.filter(c=>S.cols[c[0]]);
     h=`<div class="tablewrap"><table><thead><tr>${S.sel?'<th><span class="cb" onclick="pickAll()"></span></th>':''}${cs.map(c=>`<th class="${c[2]?'r ':''}${c[4]?'hs ':''}${c[3]?'sortable ':''}${S.sort===c[3]?'sortd'+(S.dir<0?' desc':''):''}"${c[3]?` onclick="sortBy('${c[3]}')"`:''}>${c[1]}</th>`).join('')}</tr></thead><tbody>`+
-      r.map(m=>{const vd=verdict(m,cur);return`<tr class="go" onclick="openTitle(${m.id})"${dl(m)}>${S.sel?`<td>${cbx(m)}</td>`:''}${cs.map(c=>`<td class="${c[2]?'r ':''}${c[4]?'hs ':''}${c[0]==='year'?'mut':''}">${cell(m,c[0],vd)}</td>`).join('')}</tr>`}).join('')+'</tbody></table></div>'}
-  else if(S.view==='posters'){h=`<div class="posters" style="--pw:${S.pw}px">`+r.map(m=>{const vd=verdict(m,cur);
+      r.map(m=>{const vd=verdict(m,cur,pv(cur));return`<tr class="go" onclick="openTitle(${m.id})"${dl(m)}>${S.sel?`<td>${cbx(m)}</td>`:''}${cs.map(c=>`<td class="${c[2]?'r ':''}${c[4]?'hs ':''}${c[0]==='year'?'mut':''}">${cell(m,c[0],vd)}</td>`).join('')}</tr>`}).join('')+'</tbody></table></div>'}
+  else if(S.view==='posters'){h=`<div class="posters" style="--pw:${S.pw}px">`+r.map(m=>{const vd=verdict(m,cur,pv(cur));
       return`<div class="pc" onclick="openTitle(${m.id})"${dl(m)} title="${esc(m.t)}, ${VL[vd.v][0]}: ${esc(vd.r)}"><img loading="lazy" src="${esc(poster(m.id))}" alt="">${S.po.bar?`<div class="pb v-${vd.v}"></div>`:''}${S.po.title?`<div class="pt">${esc(m.t)}</div>`:''}${S.po.score?`<div class="ps">${m.s==null?'No score':'Score '+m.s.toFixed(1)}, ${VL[vd.v][0]}</div>`:''}${S.sel?`<span class="pcb">${cbx(m)}</span>`:''}</div>`}).join('')+'</div>'}
-  else{h=r.map(m=>{const vd=verdict(m,cur);
+  else{h=r.map(m=>{const vd=verdict(m,cur,pv(cur));
       return`<div class="ovr" onclick="openTitle(${m.id})"${dl(m)} style="--ow:${S.ow}px">${S.sel?cbx(m):''}<img loading="lazy" src="${esc(poster(m.id))}" alt=""><div class="ob"><h3>${esc(m.t)}</h3><div class="om">${S.oo.year?`<span>${m.y}</span>`:''}${S.oo.runtime&&m.run?`<span>${rtime(m.run)}</span>`:''}${S.oo.cert&&m.cert?`<span>${esc(m.cert)}</span>`:''}<span>${esc(m.g.slice(0,3).join(', '))}</span></div><div class="ot">${esc(m.ov)}</div></div><div class="oi">${vlabel(vd.v)}<span>${esc(vd.r)}</span>${S.oo.ratings?`<span>Score <b>${m.s==null?'None':m.s.toFixed(1)}</b>, IMDb <b>${m.imdb?m.imdb.toFixed(1):'None'}</b>, ${fmt(m.iv)} votes</span>`:''}${S.oo.lists?`<span>${m.lists.map(l=>esc(short(LISTS[l].n))).join(', ')}</span>`:''}</div></div>`}).join('')}
   $('#tview').innerHTML=h;
   const J='#ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');$('#jump').innerHTML=S.sort==='title'?J.map(l=>`<button ${firsts[l]?'':'disabled'} onclick="jumpTo('${l}')">${l}</button>`).join(''):'';
   renderFoot(r);$('#selcount').textContent=selected.size+' Titles Selected';$$('.sfb').forEach(x=>x.disabled=!selected.size);$('#selex').disabled=!selected.size||allExcl([...selected]);$('#selbtn').classList.toggle('sel',S.sel)}
 function jumpTo(l){const e=$(`#tview [data-l="${l}"]`);if(e)scrollTo({top:e.getBoundingClientRect().top+scrollY-130})}
 function sortBy(k){if(S.sort===k)S.dir*=-1;else{S.sort=k;S.dir=['title','cert'].includes(k)?1:-1}renderTitles();renderMenus()}
-function renderFoot(r){const s={c:0,h:0,w:0,b:0};inList(cur).forEach(m=>s[verdict(m,cur).v]++);
+function renderFoot(r){const s={c:0,h:0,w:0,b:0};inList(cur).forEach(m=>s[verdict(m,cur,pv(cur)).v]++);
   $('#ifoot').innerHTML=`<div class="lg"><span><i class="v-c"></i>${LISTS[cur]&&LISTS[cur].hb?"Accepted, sent to":"Accepted, would go to"} ${appn(cur)}</span><span><i class="v-h"></i>Rejected</span><span><i class="v-w"></i>Pending votes or release</span><span><i class="v-b"></i>Excluded, on ${appn(cur)}'s Import List Exclusions</span></div>
   <dl><dt>Titles</dt><dd>${inList(cur).length}</dd><dt>Showing</dt><dd>${r.length}</dd><dt>In ${appn(cur)}</dt><dd>${inList(cur).filter(m=>m.exist).length}</dd></dl>
   <dl><dt>Accepted</dt><dd>${s.c}</dd><dt>Rejected</dt><dd>${s.h}</dd><dt>Pending</dt><dd>${s.w}</dd><dt>Excluded</dt><dd>${s.b}</dd></dl>
-  <dl><dt>With RT score</dt><dd>${inList(cur).filter(m=>m.rt).length}</dd><dt>With Metacritic</dt><dd>${inList(cur).filter(m=>m.mc).length}</dd><dt>Rating Profile</dt><dd>${LISTS[cur].bar}, score ${(barMin[cur]??0).toFixed(1)}</dd></dl>`}
+  <dl><dt>With RT score</dt><dd>${inList(cur).filter(m=>m.rt).length}</dd><dt>With Metacritic</dt><dd>${inList(cur).filter(m=>m.mc).length}</dd><dt>Rating Profile</dt><dd>${esc(LISTS[cur].bar)}, score ${fm(pv(cur)??savedMin(cur))}</dd></dl>`}
 /* select mode */
 function toggleSelect(){S.sel=!S.sel;selected.clear();document.body.classList.toggle('selecting',S.sel);renderTitles()}
 function pick(id){selected.has(id)?selected.delete(id):selected.add(id);renderTitles()}
@@ -1321,7 +1322,7 @@ function confirmAct(a,ids){const T=ids.map(i=>byId.get(i)).filter(Boolean),apps=
   return askConfirm('Allow Selected',`Allow ${T.length} selected titles? Highbarr passes them to ${apps}, which adds them on its next list sync.`,'Allow','ok').then(ok=>ok?ids:null)}
 async function bulk(a){let ids=[...selected];if(!ids.length)return;if(a!=='recheck'&&!(ids=await confirmAct(a,ids)))return;const n=ids.length;
   try{if(a==='recheck')toast('Re-checking '+n+' titles');await api('/api/titles/bulk',{action:a,ids});selected.clear();await load();
-    toast(a==='recheck'?'Re-checked '+n+' titles':a==='block'?`Added ${n} titles to Import List Exclusions`:`Allowed ${n} titles, sending them on`)}catch(e){fail(e)}}
+    toast(a==='recheck'?'Re-checked '+n+' titles':a==='block'?`Added ${n} titles to Import List Exclusions`:`Allowed ${n} titles, sending them on`)}catch(e){fail(e);await load().catch(()=>{})}}
 async function act(a,id){if(a==='block'&&!await confirmAct(a,[id]))return;try{await api(`/api/title/${id}/${a}`,{});const m=byId.get(id);await load();
   toast(a==='block'?`${m.t} added to ${cap(m.app)}'s Import List Exclusions`:`${m.t} allowed, sending to ${cap(m.app)}`);if(location.hash==='#title')openTitle(id)}catch(e){fail(e)}}
 function refresh(){load().catch(fail)}
@@ -1352,11 +1353,11 @@ let dmId=null,dmSeq=[];
 function openTitle(id,seq){const m=byId.get(id);if(!m)return;dmId=id;if(seq)dmSeq=seq;else if($('#v-detail').checked)dmSeq=S.ids||[];else if(!dmSeq.includes(id))dmSeq=[id];
   const bg=m.bg||m.poster;
   const p=parts(m),wsum=p.reduce((a,x)=>a+W[x[0]],0)||1;
-  const vs=m.lists.map(L=>[L,verdict(m,L)]);
-  const L0=m.lists.includes(cur)?cur:m.lists[0],B=BARS[LISTS[L0].bar],v0=verdict(m,L0),min=barMin[L0]??B.min,app=m.app,cA=cap(app),tl=app==='radarr'?'movie':'show',ext=ST.conns[app].url+(m.exist?`/${tl==='movie'?'movie/'+m.tid:'add/new?term=tvdb:'+m.tid}`:`/add/new?term=${tl==='movie'?'tmdb':'tvdb'}:${m.tid}`);
+  const vs=m.lists.map(L=>[L,verdict(m,L,dpv(L))]);
+  const L0=m.lists.includes(cur)?cur:m.lists[0],B=BARS[LISTS[L0].bar],v0=verdict(m,L0,dpv(L0)),min=dpv(L0)??B.min,app=m.app,cA=cap(app),tl=app==='radarr'?'movie':'show',ext=ST.conns[app].url+(m.exist?`/${tl==='movie'?'movie/'+m.tid:'add/new?term=tvdb:'+m.tid}`:`/add/new?term=${tl==='movie'?'tmdb':'tvdb'}:${m.tid}`);
   const rule=(ok,txt)=>`<li><span class="${ok===null?'na':ok?'ok':'no'}">${I(ok===null?'info':ok?'check':'x')}</span>${txt}</li>`;
   const idx=dmSeq.indexOf(id);
-  const links=app==='radarr'?`<a href="https://www.themoviedb.org/movie/${m.tid}" target="_blank" rel="noopener">TMDb</a>${m.imdbId?`<a href="https://www.imdb.com/title/${m.imdbId}/" target="_blank" rel="noopener">IMDb</a>`:''}<a href="https://trakt.tv/search/tmdb/${m.tid}?id_type=movie" target="_blank" rel="noopener">Trakt</a><a href="https://letterboxd.com/tmdb/${m.tid}" target="_blank" rel="noopener">Letterboxd</a>`:`<a href="https://thetvdb.com/?tab=series&id=${m.tid}" target="_blank" rel="noopener">TheTVDB</a>${m.imdbId?`<a href="https://www.imdb.com/title/${m.imdbId}/" target="_blank" rel="noopener">IMDb</a>`:''}<a href="https://trakt.tv/search/tvdb/${m.tid}?id_type=show" target="_blank" rel="noopener">Trakt</a>`;
+  const links=app==='radarr'?`<a href="https://www.themoviedb.org/movie/${m.tid}" target="_blank" rel="noopener">TMDb</a>${m.imdbId?`<a href="https://www.imdb.com/title/${encodeURIComponent(m.imdbId)}/" target="_blank" rel="noopener">IMDb</a>`:''}<a href="https://trakt.tv/search/tmdb/${m.tid}?id_type=movie" target="_blank" rel="noopener">Trakt</a><a href="https://letterboxd.com/tmdb/${m.tid}" target="_blank" rel="noopener">Letterboxd</a>`:`<a href="https://thetvdb.com/?tab=series&id=${m.tid}" target="_blank" rel="noopener">TheTVDB</a>${m.imdbId?`<a href="https://www.imdb.com/title/${encodeURIComponent(m.imdbId)}/" target="_blank" rel="noopener">IMDb</a>`:''}<a href="https://trakt.tv/search/tvdb/${m.tid}?id_type=show" target="_blank" rel="noopener">Trakt</a>`;
   $('#dm').innerHTML=`<div class="dm-head" style="background-image:url('${esc(bg)}')"><img src="${esc(bigPoster(m))}" alt=""><div class="dm-info">
     <h2 class="dm-title" id="dm-t"><span>${esc(m.t)} <span class="yr">(${m.y})</span></span><span class="dm-nav"><button title="Previous title" onclick="stepTitle(-1)"${idx<1?' disabled':''}>${I('prev')}</button><button title="Next title" onclick="stepTitle(1)"${idx<0||idx>=dmSeq.length-1?' disabled':''}>${I('next')}</button><a class="mx" style="position:static;color:#fff" href="#" aria-label="Close">${I('x')}</a></span></h2>
     <div class="dm-meta">${m.cert?`<span class="cert">${esc(m.cert)}</span>`:''}${m.run?`<span>${rtime(m.run)}</span>`:''}<span>${esc(m.g.join(', '))}</span>${m.lang?`<span>${esc(m.lang)}</span>`:''}${m.studio?`<span>${esc(m.studio)}</span>`:''}<span>${{r:'Released',c:'In Cinemas',a:'Announced'}[m.st]}</span></div>
@@ -1371,11 +1372,11 @@ function openTitle(id,seq){const m=byId.get(id);if(!m)return;dmId=id;if(seq)dmSe
     ${['IMDb','TMDb','Rotten Tomatoes','Metacritic'].map(n=>{const x=p.find(q=>q[0]===n);if(!x)return`<tr><td>${n}</td><td class="r mut">None</td><td class="mut hs">Left out, the rest scale up</td><td class="r mut">0%</td></tr>`;const w=W[n]/wsum*100;return`<tr><td>${n}</td><td class="r">${n==='Rotten Tomatoes'?`${m.rt}% <small class="mut">as ${x[1].toFixed(1)}</small>`:n==='Metacritic'?`${m.mc} <small class="mut">as ${x[1].toFixed(1)}</small>`:x[1].toFixed(1)}${(n==='Rotten Tomatoes'&&m.rts)||(n==='Metacritic'&&m.mcs)?' <small class="mut">via Wikidata</small>':''}</td><td class="hs"><span class="wbar" style="width:${w*1.2}px"></span></td><td class="r">${w.toFixed(0)}%</td></tr>`}).join('')}
     </tbody></table>
     <p class="mut" style="margin:10px 0 22px">${m.raw==null?'No ratings yet.':`Blended ${m.raw.toFixed(2)}. With ${fmt(votes(m))} votes, vote confidence makes it <b style="color:var(--default)">${m.s.toFixed(1)}</b>.`}</p>
-    <h4>Rating Profile: ${LISTS[L0].bar} <span class="mut" style="font-size:13px">on ${esc(short(LISTS[L0].n))}</span></h4>
+    <h4>Rating Profile: ${esc(LISTS[L0].bar)} <span class="mut" style="font-size:13px">on ${esc(short(LISTS[L0].n))}</span></h4>
     <ul class="rules">
-      ${rule(m.st==='r'||(m.iv||0)>=B.votes||ST.settings.unreleased==='let','Released, or rated enough to judge')}
+      ${(pol=>pol==='released'?rule(m.st==='r','Released (unreleased titles are held until release)'):pol==='let'?rule(true,'Unreleased titles are let through'):rule(m.st==='r'||(m.iv||0)>=B.votes,'Released, or rated enough to judge'))(ST.settings.unreleased||'rated')}
       ${rule((m.iv||0)>=B.votes,`At least ${fmt(B.votes)} IMDb votes (has ${fmt(m.iv)})`)}
-      ${rule(m.s!=null&&m.s>=min,`Score at least ${min.toFixed(1)} (has ${m.s==null?'none':m.s.toFixed(1)})`)}
+      ${rule(m.s!=null&&m.s>=min,`Score at least ${fm(min)} (has ${m.s==null?'none':m.s.toFixed(1)})`)}
       ${B.year?rule((m.y||0)>=B.year,`Year ${B.year} or later (is ${m.y||'unknown'})`):''}
       ${B.runtime?rule((m.run||0)>=B.runtime,`Runtime at least ${B.runtime} min (is ${m.run||0})`):''}
       ${B.lang?rule((m.lang||'').toLowerCase()===B.lang.toLowerCase(),`Language is ${esc(B.lang)} (is ${esc(m.lang||'unknown')})`):''}
@@ -1393,7 +1394,7 @@ function openTitle(id,seq){const m=byId.get(id);if(!m)return;dmId=id;if(seq)dmSe
     <dl class="dl"><dt>Status</dt><dd>${m.exist?'In library':'Not in library yet'}</dd><dt>Quality Profile</dt><dd>${esc(LISTS[L0].profile||'None')}</dd><dt>Root Folder</dt><dd>${esc(LISTS[L0].root||'None')}</dd><dt>${app==='radarr'?'TMDb':'TVDB'} ID</dt><dd>${m.tid}</dd></dl>
   </div></div>
   <div class="mf"><div class="left">${v0.v==='c'?`<button class="btn dan" onclick="act('block',${id})">Exclude</button>`:`<button class="btn ok" onclick="act('allow',${id})">Allow</button>`}${m.exist?`<button class="btn dan" onclick="removeTitles([${id}])">Delete</button>`:''}<span class="preview">${v0.v==='c'?`Exclude adds it to ${cA}'s Import List Exclusions.`:`Allow sends it to ${cA} now.`}</span></div><a class="btn" href="${esc(ext)}" target="_blank" rel="noopener">${I('ext')} Open in ${cA}</a><a class="btn" href="#">Close</a></div>`;
-  api(`/api/title/${id}/history`).then(h=>{if(dmId!==id||!$('#dm-tl'))return;$('#dm-tl').innerHTML=(h.map(e=>`<li class="${{c:'c',r:'c',a:'c',n:'c',h:'h',w:'w'}[e.e]||''}">${EV[e.e]?EV[e.e][0]:e.e}${LISTS[e.list]?' on '+esc(short(LISTS[e.list].n)):''}<span class="mut">${dt(e.ts)}, ${esc(e.rule)}</span></li>`).join(''))||(m=>`<li>${m&&m.lists.some(l=>verdict(m,l).v!=='w')?'No changes since the first check':'Not judged yet'}</li>`)(byId.get(id))}).catch(()=>{});
+  api(`/api/title/${id}/history`).then(h=>{if(dmId!==id||!$('#dm-tl'))return;$('#dm-tl').innerHTML=(h.map(e=>`<li class="${{c:'c',r:'c',a:'c',n:'c',h:'h',w:'w'}[e.e]||''}">${EV[e.e]?EV[e.e][0]:esc(e.e)}${LISTS[e.list]?' on '+esc(short(LISTS[e.list].n)):''}<span class="mut">${dt(e.ts)}, ${esc(e.rule)}</span></li>`).join(''))||(m=>`<li>${m&&m.lists.some(l=>verdict(m,l).v!=='w')?'No changes since the first check':'Not judged yet'}</li>`)(byId.get(id))}).catch(()=>{});
   if(location.hash!=='#title')location.hash='title'}
 function stepTitle(d){const i=dmSeq.indexOf(dmId)+d;if(i>=0&&i<dmSeq.length)openTitle(dmSeq[i])}
 /* score hover card: each source with its Radarr logo */
@@ -1412,7 +1413,7 @@ document.addEventListener('scroll',()=>$('#rpop').hidden=true,true);
 /* rejected page */
 const HP=20;let heldPage=0,heldF='all',heldS=localStorage.hbHeldS||'all',heldV=localStorage.hbHeldV||'all';const heldSel=new Set();
 function heldRows(){const out=[];LORDER.forEach(L=>{if(heldF!=='all'&&+heldF!==L)return;inList(L).forEach(m=>{if(heldS==='new'&&m.exist||heldS==='lib'&&!m.exist)return;const vd=verdict(m,L);if((vd.v==='h'||vd.v==='b')&&(heldV==='all'||heldV===vd.v)&&!out.some(o=>o.m.id===m.id))out.push({m,L,vd})})});return out.sort((a,b)=>(a.m.s??0)-(b.m.s??0))}
-function renderHeld(){{const v=new Set(heldRows().map(x=>x.m.id));[...heldSel].forEach(i=>v.has(i)||heldSel.delete(i))}$$('.hsel').forEach(b=>b.disabled=!heldSel.size);$('#heldex').disabled=!heldSel.size||allExcl([...heldSel]);$('#heldrm').disabled=![...heldSel].some(i=>byId.get(i)?.exist);const r=heldRows(),pages=Math.max(1,Math.ceil(r.length/HP));heldPage=Math.min(heldPage,pages-1);
+function renderHeld(){if(heldF!=='all'&&!LISTS[heldF])heldF='all';{const v=new Set(heldRows().map(x=>x.m.id));[...heldSel].forEach(i=>v.has(i)||heldSel.delete(i))}$$('.hsel').forEach(b=>b.disabled=!heldSel.size);$('#heldex').disabled=!heldSel.size||allExcl([...heldSel]);$('#heldrm').disabled=![...heldSel].some(i=>byId.get(i)?.exist);const r=heldRows(),pages=Math.max(1,Math.ceil(r.length/HP));heldPage=Math.min(heldPage,pages-1);
   const allHeld=new Set();LORDER.forEach(L=>inList(L).forEach(m=>{if(!m.exist&&verdict(m,L).v==='h')allHeld.add(m.id)}));$('#heldbadge').textContent=allHeld.size;$('#heldbadge').hidden=!allHeld.size;
   $('#heldbody').innerHTML=r.slice(heldPage*HP,heldPage*HP+HP).map(({m,L,vd})=>`<tr class="go" onclick="openTitle(${m.id},heldRows().map(x=>x.m.id))"><td><span class="cb${heldSel.has(m.id)?' on':''}" onclick="event.stopPropagation();heldSel.has(${m.id})?heldSel.delete(${m.id}):heldSel.add(${m.id});renderHeld()"></span></td><td><a>${esc(m.t)}</a> <span class="mut">${m.y}</span>${stIcons(m,vd)}</td><td>${esc(vd.r)}</td><td class="r lo" data-rp="${m.id}">${m.s==null?'None':m.s.toFixed(1)}</td><td class="r hs">${parts(m).length} of ${m.app==='radarr'?4:1}</td><td class="r hs">${fmt(m.iv)}</td><td class="hs mut">${esc(short(LISTS[L].n))}</td><td class="r"><button class="btn sm" onclick="event.stopPropagation();act('allow',${m.id})">Allow</button></td></tr>`).join('');
   $('#heldpager').innerHTML=pager(r.length,heldPage,pages,'heldPage','renderHeld');
@@ -1431,22 +1432,24 @@ function setHeldV(k){heldV=k;localStorage.hbHeldV=k;heldPage=0;const d=$('#m-hel
 function setHeldS(k){heldS=k;localStorage.hbHeldS=k;heldPage=0;heldSel.clear();const d=$('#m-heldf');if(d)d.open=false;renderHeld()}
 function heldAll(){const r=heldRows().slice(heldPage*HP,heldPage*HP+HP);const all=r.every(x=>heldSel.has(x.m.id));r.forEach(x=>all?heldSel.delete(x.m.id):heldSel.add(x.m.id));renderHeld()}
 async function heldBulk(a){let ids=[...heldSel];if(!ids.length){toast('Select titles first');return}if(!(ids=await confirmAct(a,ids)))return;const n=ids.length;
-  try{await api('/api/titles/bulk',{action:a,ids});heldSel.clear();await load();toast(a==='block'?`Added ${n} titles to Import List Exclusions`:`Allowed ${n} titles, sending them on`)}catch(e){fail(e)}}
+  try{await api('/api/titles/bulk',{action:a,ids});heldSel.clear();await load();toast(a==='block'?`Added ${n} titles to Import List Exclusions`:`Allowed ${n} titles, sending them on`)}catch(e){fail(e);await load().catch(()=>{})}}
 function pager(total,page,pages,v,fn){return`<span class="mut">Total records: ${fmt(total)}</span><div class="pg"><button class="icb" title="First page" onclick="${v}=0;${fn}()">${I('first')}</button><button class="icb" title="Previous page" onclick="${v}=Math.max(0,${v}-1);${fn}()">${I('prev')}</button><span>${page+1} / ${pages}</span><button class="icb" title="Next page" onclick="${v}=Math.min(${pages-1},${v}+1);${fn}()">${I('next')}</button><button class="icb" title="Last page" onclick="${v}=${pages-1};${fn}()">${I('last')}</button></div>`}
 /* history */
 let histPage=0,histF='all';
 const EV={c:['Accepted','success'],h:['Rejected','danger'],w:['Pending','wait'],n:['Added','success'],r:['Accepted on Re-check','success'],b:['Excluded',''],a:['Allowed','success'],x:['Excluded',''],d:['Deleted','danger']};
 let HEV=[];
-async function renderHist(){let j;try{j=await api(`/api/history?filter=${histF}&page=${histPage}&size=${HP}`)}catch(e){return}
+let histSeq=0;
+async function renderHist(){const sq=++histSeq;let j;try{j=await api(`/api/history?filter=${histF}&page=${histPage}&size=${HP}`)}catch(e){return}if(sq!==histSeq)return;
+  {const pg=Math.max(1,Math.ceil(j.total/HP));if(histPage>pg-1){histPage=pg-1;return renderHist()}}
   HEV=j.rows.map(r=>({e:r.e,u:r.uid,m:byId.get(r.uid),t:r.title,y:r.year,L:LISTS[r.list_uid]?r.list_uid:null,r:r.rule,to:r.sent_to,d:dt(r.ts)}));
   const pages=Math.max(1,Math.ceil(j.total/HP));histPage=Math.min(histPage,pages-1);
-  $('#histbody').innerHTML=HEV.map((e,i)=>`<tr class="go" onclick="openHist(${i})"><td><span class="lbl ${EV[e.e][1]}">${EV[e.e][0]}</span></td><td><a>${esc(e.m?e.m.t:e.t)}</a></td><td class="hs mut">${e.L?esc(short(LISTS[e.L].n)):'Exclusions'}</td><td class="hs">${e.e==='n'&&e.to?`<span class="lbl ${e.to.toLowerCase()}">${e.to}</span> `:''}${esc(e.r)}</td><td class="mut">${e.d}</td><td class="r"><button class="icb" title="Details" onclick="event.stopPropagation();openHist(${i})">${I('info')}</button></td></tr>`).join('');
+  $('#histbody').innerHTML=HEV.map((e,i)=>`<tr class="go" onclick="openHist(${i})"><td><span class="lbl ${EV[e.e][1]}">${EV[e.e][0]}</span></td><td><a>${esc(e.m?e.m.t:e.t)}</a></td><td class="hs mut">${e.L?esc(short(LISTS[e.L].n)):'Exclusions'}</td><td class="hs">${e.e==='n'&&e.to?`<span class="lbl ${esc(e.to.toLowerCase())}">${esc(e.to)}</span> `:''}${esc(e.r)}</td><td class="mut">${e.d}</td><td class="r"><button class="icb" title="Details" onclick="event.stopPropagation();openHist(${i})">${I('info')}</button></td></tr>`).join('');
   $('#histpager').innerHTML=pager(j.total,histPage,pages,'histPage','renderHist');
   menuItems('#ml-histf',[['all','All'],['c','Accepted'],['h','Rejected'],['w','Pending'],['r','Accepted on Re-check'],['n','Added'],['a','Allowed'],['b','Excluded']],k=>{histF=k;histPage=0;renderHist()},histF);
   $('#histflbl').textContent=histF==='all'?'All':EV[histF][0]}
 function openHist(i){const e=HEV[i],m=e.m,app=e.L?LISTS[e.L].app:(m?m.app:'radarr');
   $('#hdb').innerHTML=`<dl class="dl"><dt>Event</dt><dd><span class="lbl ${EV[e.e][1]}">${EV[e.e][0]}</span></dd><dt>Title</dt><dd>${esc(m?m.t+' ('+m.y+')':e.t+' ('+e.y+')')}</dd>
-  <dt>List</dt><dd>${e.L?esc(short(LISTS[e.L].n)):'None, synced from exclusions'}</dd>${e.L?`<dt>Rating Profile</dt><dd>${LISTS[e.L].bar}</dd>`:''}<dt>Rule</dt><dd>${esc(e.r)}</dd>
+  <dt>List</dt><dd>${e.L?esc(short(LISTS[e.L].n)):'None, synced from exclusions'}</dd>${e.L?`<dt>Rating Profile</dt><dd>${esc(LISTS[e.L].bar)}</dd>`:''}<dt>Rule</dt><dd>${esc(e.r)}</dd>
   ${m?`<dt>Highbarr Score</dt><dd>${m.s==null?'None':m.s.toFixed(1)}</dd><dt>Ratings</dt><dd>IMDb ${m.imdb?m.imdb.toFixed(1):'None'} (${fmt(m.iv)} votes), TMDb ${m.tmdb||'None'}, RT ${m.rt?m.rt+'%':'None'}, Metacritic ${m.mc||'None'}</dd>`:''}
   ${e.e==='n'?`<dt>Added To</dt><dd>${esc(e.to||'')}</dd>`:''}<dt>Read Through</dt><dd>${cap(app)} ${app==='radarr'?'import list, GET /api/v3/importlist/movie':'list source, read by Highbarr'}</dd><dt>Date</dt><dd>${e.d}</dd></dl>`;
   // a title that has left every list has no in-app page, so open it on TMDb or TheTVDB instead of disabling the button
@@ -1460,7 +1463,7 @@ function renderBars(){
     const c=used?B.c:B.pc,t=used?B.n:B.pn,pct=t?Math.round(c/t*100):0;
     const left=t?`<span><span class="n">${fmt(c)} of ${fmt(t)}</span> titles ${used?'pass':'would pass'}</span>`:`<span>No ${cap(app)} lists yet</span>`;
     const right=used?`${ls.length} list${ls.length>1?'s':''}`:'Not used';
-    return`<a class="card${used?'':' idle'}" href="#editbar" onclick="openBar(${bi})"><div class="hd"><b>${esc(n)}</b>${AI(app)}</div><div class="lbls">${B.desc.map(([c,t])=>`<span class="lbl ${c}">${t}</span>`).join('')}</div><div class="ft">${left}<span class="u">${right}</span></div><div class="meter" title="${pct}% ${used?'pass':'would pass'}"><i style="width:${pct}%"></i></div></a>`}).join('')+'<a class="card add" href="#editbar" aria-label="Add Rating Profile" onclick="openBar(-1)">'+I('plus')+'</a>';
+    return`<a class="card${used?'':' idle'}" href="#editbar" onclick="openBar(${bi})"><div class="hd"><b>${esc(n)}</b>${AI(app)}</div><div class="lbls">${B.desc.map(([c,t])=>`<span class="lbl ${esc(c)}">${esc(t)}</span>`).join('')}</div><div class="ft">${left}<span class="u">${right}</span></div><div class="meter" title="${pct}% ${used?'pass':'would pass'}"><i style="width:${pct}%"></i></div></a>`}).join('')+'<a class="card add" href="#editbar" aria-label="Add Rating Profile" onclick="openBar(-1)">'+I('plus')+'</a>';
 }
 /* shared dialog (confirm, pick a bar, add a rule) built on the mockup's modal markup */
 const prevModal=()=>{const h=location.hash.slice(1),e=h&&h!=='dlg'?document.getElementById(h):null;return e&&e.classList.contains('modal')?h:''};
@@ -1514,7 +1517,7 @@ function openBar(i){const names=Object.keys(BARS),B=i>=0?BARS[names[i]]:{min:5,v
 function ebRead(){EB.shows=$('#eb-for').value==='Shows';
   $$('#editbar [data-k]').forEach(e=>{const k=e.dataset.k,v=e.textContent.trim();EB[k]=['cert','never','nevertitle','allowg'].includes(k)?v.split(',').map(x=>x.trim()).filter(Boolean):v})}
 function drawBar(){const E=EB,d=ST.settings.stop_wait_days;
-  $('#eb-must').innerHTML=cnd('Score','Required','info',`Highbarr score at least ${ebv('min',(+E.min).toFixed(1))}`)+
+  $('#eb-must').innerHTML=cnd('Score','Required','info',`Highbarr score at least ${ebv('min',fm(+E.min))}`)+
     cnd('Votes','Required','info',`At least ${ebv('votes',fmt(E.votes))} IMDb votes. Fewer stay pending up to ${d} days`)+
     (E.on.year?cnd('Year','Optional','info',`Released in or after ${ebv('year',E.year)}`,'year'):'')+
     (E.on.runtime?cnd('Runtime','Optional','info',`At least ${ebv('runtime',E.runtime)} minutes`,'runtime'):'')+
@@ -1537,7 +1540,7 @@ async function saveBar(){ebRead();const E=EB,b={old:E.old,name:$('#eb-name').val
   ['year','runtime','rt'].forEach(k=>{if(E.on[k])b[k]=+E[k]});if(E.on.lang)b.lang=E.lang;['cert','never','nevertitle','allowg'].forEach(k=>{if(E.on[k])b[k]=E[k]||[]});
   if(!b.name){toast('A rating profile needs a name');return}
   try{await api('/api/bars',b);Object.keys(barMin).forEach(k=>{if(LISTS[k]&&[b.old,b.name].includes(LISTS[k].bar))delete barMin[k]});location.hash='';await load();toast('Rating Profile saved')}catch(e){fail(e)}}
-async function delBar(){if(!EB.old||!await askConfirm('Delete Rating Profile','Delete the rating profile '+EB.old+'? Lists using it move to another rating profile.','Delete'))return;try{await api('/api/bars/'+encodeURIComponent(EB.old),undefined,'DELETE');location.hash='';await load();toast('Rating Profile deleted')}catch(e){fail(e)}}
+async function delBar(){if(!EB.old)return;if((BARS[EB.old]?.lists||[]).length){toast('Move its lists to another rating profile first, then delete '+EB.old);return}if(!await askConfirm('Delete Rating Profile','Delete the rating profile '+EB.old+'?','Delete'))return;try{await api('/api/bars/'+encodeURIComponent(EB.old),undefined,'DELETE');location.hash='';await load();toast('Rating Profile deleted')}catch(e){fail(e)}}
 /* settings: import lists, manage lists, exclusions, edit list, add list */
 const ML={sel:new Set()};
 function rlCard(l){const[c,t]=rlStatus(l),h=LISTS[l[0]];
@@ -1580,9 +1583,10 @@ function mlEdit(){const ids=[...ML.sel];if(!ids.length)return;const back=prevMod
     location.hash=back;try{if(await applyLists(ids,mode,bar)){ML.sel.clear();renderRL();toast(`Saved changes to ${ids.length} list${ids.length>1?'s':''}`)}}catch(e){fail(e)}}}
 
 let exclPage=0,exclPages=1;
-async function renderExcl(){let j;try{j=await api(`/api/exclusions?page=${exclPage}&size=10`)}catch(e){return}
-  exclPages=Math.max(1,Math.ceil(j.total/10));exclPage=Math.min(exclPage,exclPages-1);
-  $('#exclbody').innerHTML=j.rows.map(x=>`<tr><td>${esc(x.title)}</td><td>${x.year||''}</td><td class="hs mut">${x.ext}</td><td><span class="lbl ${x.app}">${cap(x.app)}</span></td><td class="hs">${x.you?'<span class="lbl info">Highbarr</span>':`<span class="mut">${cap(x.app)}</span>`}</td><td class="r"><button class="icb" title="Remove" onclick="delExcl('${x.app}',${x.id})">${I('trash')}</button></td></tr>`).join('');
+let exclSeq=0;
+async function renderExcl(){const sq=++exclSeq;let j;try{j=await api(`/api/exclusions?page=${exclPage}&size=10`)}catch(e){return}if(sq!==exclSeq)return;
+  exclPages=Math.max(1,Math.ceil(j.total/10));if(exclPage>exclPages-1){exclPage=exclPages-1;return renderExcl()}
+  $('#exclbody').innerHTML=j.rows.map(x=>`<tr><td>${esc(x.title)}</td><td>${x.year||''}</td><td class="hs mut">${esc(x.ext)}</td><td><span class="lbl ${esc(x.app)}">${esc(cap(x.app))}</span></td><td class="hs">${x.you?'<span class="lbl info">Highbarr</span>':`<span class="mut">${esc(cap(x.app))}</span>`}</td><td class="r"><button class="icb" title="Remove" onclick="delExcl(${esc(JSON.stringify(x.app))},${+x.id})">${I('trash')}</button></td></tr>`).join('');
   $('#exclcount').textContent=`Total records: ${fmt(j.total)} (Radarr ${fmt(j.counts.radarr)}, Sonarr ${fmt(j.counts.sonarr)})`;$('#exclpg').textContent=`${exclPage+1} / ${exclPages}`}
 function exclGo(w){exclPage=w==='first'?0:w==='prev'?Math.max(0,exclPage-1):w==='next'?Math.min(exclPages-1,exclPage+1):exclPages-1;renderExcl()}
 async function delExcl(app,id){if(!await askConfirm('Delete Import List Exclusion','Are you sure you want to delete this import list exclusion? Its lists can add it again.','Delete'))return;try{await api(`/api/exclusions/${app}/${id}`,undefined,'DELETE');await load();toast('Removed from '+cap(app)+' exclusions')}catch(e){fail(e)}}
@@ -1709,13 +1713,13 @@ async function renderEvents(){let r;try{r=await api('/api/events?level='+evF)}ca
   q.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){act=Math.min(act+1,res.length-1);draw();e.preventDefault()}if(e.key==='ArrowUp'){act=Math.max(act-1,0);draw();e.preventDefault()}if(e.key==='Enter'&&res[act]){openTitle(res[act].id,res.map(x=>x.id));q.blur()}if(e.key==='Escape')q.blur()})})();
 
 /* keyboard shortcuts, menus closing */
-document.addEventListener('keydown',e=>{if(SETUP)return;const t=e.target,typing=t.matches('input,select,textarea');
+document.addEventListener('keydown',e=>{if(SETUP)return;const t=e.target,typing=t.matches('input,select,textarea')||t.isContentEditable;
   if(e.key==='Escape'&&location.hash.length>1){location.hash='';return}
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&String(e.key).toLowerCase()==='s'){if(['v-set','v-connect','v-general'].some(i=>$('#'+i).checked)){e.preventDefault();if(location.hash.length<=1)saveSettings()}return}
   if(typing)return;
   if(e.key==='?'){location.hash='keys';e.preventDefault()}
   else if(e.key==='s'&&!e.metaKey&&!e.ctrlKey){$('#q').focus();e.preventDefault()}
-  else if(location.hash==='#title'&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){stepTitle(e.key==='ArrowRight'?1:-1);e.preventDefault()}
-  else if((e.ctrlKey||e.metaKey)&&e.key==='s'){saveSettings();e.preventDefault()}});
+  else if(location.hash==='#title'&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){stepTitle(e.key==='ArrowRight'?1:-1);e.preventDefault()}});
 document.addEventListener('click',e=>{$$('details.menu[open]').forEach(d=>{if(!d.contains(e.target))d.open=false})});
 $$('input[name=v]').forEach(r=>r.addEventListener('change',()=>{if(!$('#v-detail').checked){S.sel=false;document.body.classList.remove('selecting')}$('#nav-open').checked=false}));
 /* ---------- settings: apps, ratings, schedule, general ---------- */
@@ -1764,14 +1768,14 @@ function onView(){const v=($$('input[name=v]').find(r=>r.checked)||{}).id;
   if(v==='v-sys')renderStatus();else if(v==='v-tasks')renderTasks();else if(v==='v-backup')renderBackups();else if(v==='v-events')renderEvents();else if(v==='v-logs')renderLogs();else if(v==='v-connect')renderNotes();else if(v==='v-ilists')renderExcl()}
 async function renderStatus(re){if(re){try{const j=await api('/api/health');ST.health=j.health}catch(e){return fail(e)}}
   const h=ST.health,c=ST.conns;
-  $('#healthbody').innerHTML=h.length?h.map(x=>`<tr><td style="width:30px"><svg class="i" style="color:${x.level==='err'?'#f05050':'#ffa500'}"><use href="#warn"/></svg></td><td>${esc(x.msg)}</td><td class="r">${x.level==='err'?'<label class="btn sm" for="v-set">Apps</label>':`<a class="btn sm" href="${esc(c[x.app]?.url||'#')}" target="_blank" rel="noopener">Open in ${cap(x.app)}</a>`}</td></tr>`).join(''):`<tr><td style="width:30px"><svg class="i" style="color:var(--clearc)"><use href="#check"/></svg></td><td>No issues with your setup</td><td></td></tr>`;
+  $('#healthbody').innerHTML=h.length?h.map(x=>`<tr><td style="width:30px"><svg class="i" style="color:${x.level==='err'?'#f05050':'#ffa500'}"><use href="#warn"/></svg></td><td>${esc(x.msg)}</td><td class="r">${x.level==='err'?'<label class="btn sm" for="v-set">Apps</label>':`<a class="btn sm" href="${esc(c[x.app]?.url||'#')}" target="_blank" rel="noopener">Open in ${esc(cap(x.app))}</a>`}</td></tr>`).join(''):`<tr><td style="width:30px"><svg class="i" style="color:var(--clearc)"><use href="#check"/></svg></td><td>No issues with your setup</td><td></td></tr>`;
   if(re)toast('Health checked')}
 async function renderTasks(){let j;try{j=await api('/api/tasks')}catch(e){return}
-  $('#taskbody').innerHTML=j.tasks.map(t=>`<tr><td>${esc(t.name)}</td><td>${t.interval%86400===0?t.interval/86400+' day'+(t.interval>86400?'s':''):t.interval/3600+' hour'+(t.interval>3600?'s':'')}</td><td class="hs mut">${t.last?ago(t.last):'Never'}</td><td class="hs mut">${t.dur!=null?hms(t.dur):''}</td><td class="mut">${t.running?'Running':inx(t.next)}</td><td class="r"><button class="icb" title="Run now" onclick="runTask('${esc(t.name)}')">${I('sync')}</button></td></tr>`).join('');
+  $('#taskbody').innerHTML=j.tasks.map(t=>`<tr><td>${esc(t.name)}</td><td>${t.interval%86400===0?t.interval/86400+' day'+(t.interval>86400?'s':''):t.interval/3600+' hour'+(t.interval>3600?'s':'')}</td><td class="hs mut">${t.last?ago(t.last):'Never'}</td><td class="hs mut">${t.dur!=null?hms(t.dur):''}</td><td class="mut">${t.running?'Running':inx(t.next)}</td><td class="r"><button class="icb" title="Run now" onclick="runTask(${esc(JSON.stringify(t.name))})">${I('sync')}</button></td></tr>`).join('');
   $('#queuebody').innerHTML=j.queue.map(q=>`<tr><td><svg class="i" style="color:${q.ok?'var(--clearc)':'#f05050'}"><use href="#${q.ok?'check':'x'}"/></svg></td><td>${esc(q.name)}</td><td class="hs mut">${ftime(new Date(q.queued*1000))}</td><td class="hs mut">${ftime(new Date(q.started*1000))}</td><td class="mut">${ftime(new Date(q.ended*1000))}</td><td class="r">${hms(q.ended-q.started)}</td></tr>`).join('')}
 async function runTask(n){try{await api(`/api/tasks/${encodeURIComponent(n)}/run`,{});toast('Running '+n);await sleep(700);await renderTasks();watch(n+' finished')}catch(e){fail(e)}}
 async function renderBackups(){let j;try{j=await api('/api/backups')}catch(e){return}
-  $('#backbody').innerHTML=j.map(b=>`<tr><td><span class="lbl${b.kind==='Manual'?' info':''}">${esc(b.kind)}</span></td><td><a href="${BASE}/api/backups/${encodeURIComponent(b.name)}">${esc(b.name)}</a></td><td class="r hs">${kb(b.size)}</td><td class="mut">${dt(b.ts)}</td><td class="r"><a class="icb" href="#restore" title="Restore" onclick="restoreNamed('${esc(b.name)}');return false">${I('restore-i')}</a><button class="icb" title="Delete" onclick="delBackup('${esc(b.name)}')">${I('trash')}</button></td></tr>`).join('')||'<tr><td colspan="5" class="mut">Backups show up here after the first one runs.</td></tr>'}
+  $('#backbody').innerHTML=j.map(b=>`<tr><td><span class="lbl${b.kind==='Manual'?' info':''}">${esc(b.kind)}</span></td><td><a href="${BASE}/api/backups/${encodeURIComponent(b.name)}">${esc(b.name)}</a></td><td class="r hs">${kb(b.size)}</td><td class="mut">${dt(b.ts)}</td><td class="r"><a class="icb" href="#restore" title="Restore" onclick="restoreNamed(${esc(JSON.stringify(b.name))});return false">${I('restore-i')}</a><button class="icb" title="Delete" onclick="delBackup(${esc(JSON.stringify(b.name))})">${I('trash')}</button></td></tr>`).join('')||'<tr><td colspan="5" class="mut">Backups show up here after the first one runs.</td></tr>'}
 async function backupNow(){try{toast('Backing up');await api('/api/backups',{});await renderBackups();toast('Backup written')}catch(e){fail(e)}}
 async function delBackup(n){if(!await askConfirm('Delete Backup','Delete '+n+'?','Delete'))return;try{await api('/api/backups/'+encodeURIComponent(n),undefined,'DELETE');renderBackups()}catch(e){fail(e)}}
 async function restoreNamed(n){if(!await askConfirm('Restore Backup','Restore '+n+'? This replaces Highbarr settings and puts back saved list settings in Radarr and Sonarr.','Restore'))return;
@@ -1781,7 +1785,7 @@ function pickRestore(){const f=document.createElement('input');f.type='file';f.a
 async function restoreUpload(){if(!RFILE){toast('Choose a backup file first');return}
   try{const fd=new FormData();fd.append('file',RFILE,RFILE.name);const j=await api('/api/backups/restore',fd);RFILE=null;$('#rs-name').textContent='A highbarr_backup zip';location.hash='';if(j.relogin){location.href=BASE+'/';return}await load(true);toast(`Restored, ${j.lists_restored} list settings put back`)}catch(e){fail(e)}}
 async function renderLogs(){let j;try{j=await api('/api/logs')}catch(e){return}
-  $('#logbody').innerHTML=j.map(l=>`<tr><td>${I('file').replace('class="i"','class="i mut"')} ${esc(l.name)}</td><td class="mut">${dt(l.ts)}</td><td class="r"><a href="${BASE}/api/logs/${esc(l.name)}">Download</a></td></tr>`).join('')}
+  $('#logbody').innerHTML=j.map(l=>`<tr><td>${I('file').replace('class="i"','class="i mut"')} ${esc(l.name)}</td><td class="mut">${dt(l.ts)}</td><td class="r"><a href="${BASE}/api/logs/${encodeURIComponent(l.name)}">Download</a></td></tr>`).join('')}
 
 /* ---------- notifications (Connect) ---------- */
 let NOTES=[],NK=null,NID=null,NCARDS='',NFOOT='';

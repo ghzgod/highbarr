@@ -152,11 +152,3 @@ def verdict(m: dict, B: dict, st: dict, allowed: bool = False, blocked: str | No
         # an override also holds, so moving the score line cannot reject it: drop the "score" kind
         return r[0], r[1], "" if ov else r[2]
     return ("c", ov, "") if ov else r
-    if unreleased and policy == "let":
-        return "c", "Not released yet, accepted anyway", ""
-    if B.get("rt") and (m.get("rt") or 0) >= B["rt"]:
-        return "c", f"Rotten Tomatoes {m['rt']}%, accepted anyway", ""
-    ag = next((x for x in m.get("g", []) if x in B.get("allowg", [])), None)
-    if ag:
-        return "c", f"Genre is {ag}, accepted anyway", ""
-    return r

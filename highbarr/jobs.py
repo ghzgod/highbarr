@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 from . import __version__, ratings
+from .arr import auto_key
 from .config import valid_folder
 from .engine import Engine
 from .net import NOT_MODIFIED, polite_get
@@ -106,7 +107,8 @@ class Jobs:
             ended = time.time()
             self.e.busy.discard(name)
             self.e.db.x("INSERT INTO task_runs(name,queued,started,ended,ok) VALUES(?,?,?,?,?)", (name, queued, started, ended, ok))
-            self.e.db.x("INSERT OR REPLACE INTO tasks VALUES(?,?,?,?)", (name, ended, ended - started, ended + interval() + self.jitter(name, interval())))
+            wait = interval() + self.jitter(name, interval()) if ok else min(interval(), 900)  # retry a failed task within 15 minutes
+            self.e.db.x("INSERT OR REPLACE INTO tasks VALUES(?,?,?,?)", (name, ended, ended - started, ended + wait))
 
     # ---------- tasks ----------
     async def t_check(self):
@@ -184,24 +186,46 @@ class Jobs:
         r.raise_for_status()
         return await asyncio.to_thread(self.load_imdb, r.content)
 
+    @staticmethod
+    def stage(con, rows: list) -> None:
+        # one short transaction per batch: holding the write lock for the whole file would make the app's own writes fail as "database is locked"
+        con.execute("BEGIN")
+        con.executemany("INSERT OR REPLACE INTO imdb_ratings_new VALUES(?,?,?)", rows)
+        con.execute("COMMIT")
+
     def load_imdb(self, gz: bytes) -> int:
-        rows = []
-        n = 0
+        """Stream into a staging table on a separate connection, then swap it in with one short transaction; any error keeps the old table."""
         db = self.e.db
-        with gzip.open(io.BytesIO(gz), "rt", encoding="utf-8") as f:
-            next(f)
-            with db.lock:
-                db.c.execute("DELETE FROM imdb_ratings")
+        con = sqlite3.connect(db.path, timeout=60, isolation_level=None)
+        n = 0
+        try:
+            con.execute("DROP TABLE IF EXISTS imdb_ratings_new")
+            con.execute("CREATE TABLE imdb_ratings_new(tconst TEXT PRIMARY KEY, rating REAL, votes INTEGER) WITHOUT ROWID")
+            rows = []
+            with gzip.open(io.BytesIO(gz), "rt", encoding="utf-8") as f:
+                next(f)
                 for line in f:
                     t, r, v = line.rstrip("\n").split("\t")
                     rows.append((t, float(r), int(v)))
                     if len(rows) >= 50000:
-                        db.c.executemany("INSERT OR REPLACE INTO imdb_ratings VALUES(?,?,?)", rows)
+                        self.stage(con, rows)
                         n += len(rows)
                         rows = []
-                db.c.executemany("INSERT OR REPLACE INTO imdb_ratings VALUES(?,?,?)", rows)
+                self.stage(con, rows)
                 n += len(rows)
-                db.c.commit()
+            if n == 0:
+                raise ValueError("IMDb ratings file has no rows")
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("DROP TABLE imdb_ratings")
+            con.execute("ALTER TABLE imdb_ratings_new RENAME TO imdb_ratings")
+            con.execute("COMMIT")
+        except BaseException:
+            if con.in_transaction:
+                con.execute("ROLLBACK")
+            con.execute("DROP TABLE IF EXISTS imdb_ratings_new")
+            raise
+        finally:
+            con.close()
         db.put("imdb_ts", time.time())
         return n
 
@@ -211,12 +235,21 @@ class Jobs:
         name = f"highbarr_backup_v{__version__}_{ts}.zip"
         tmp = self.backup_dir / (name + ".db")
         self.e.db.snapshot(str(tmp))
+        snap = sqlite3.connect(str(tmp))
+        try:  # live login cookies must not travel in a backup
+            snap.execute("PRAGMA journal_mode=DELETE")
+            snap.execute("DELETE FROM sessions")
+            snap.commit()
+            snap.execute("VACUUM")
+        finally:
+            snap.close()
         lists = [{"uid": r["uid"], "app": r["app"], "ext_id": r["ext_id"], "hb_id": r["hb_id"], "orig": json.loads(r["orig"] or "null"),
                   "hb_body": json.loads(r["hb_body"] or "null")} for r in self.e.rows() if r["orig"]]
         with zipfile.ZipFile(self.backup_dir / name, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(tmp, "highbarr.db")
             z.writestr("lists.json", json.dumps({"version": __version__, "lists": lists}, indent=1))
         tmp.unlink()
+        (self.backup_dir / name).chmod(0o600)
         self.e.db.x("INSERT OR REPLACE INTO backups VALUES(?,?,?)", (name, kind, time.time()))
         return name
 
@@ -238,6 +271,22 @@ class Jobs:
                 out.append({"name": r["name"], "kind": r["kind"], "size": p.stat().st_size, "ts": r["ts"]})
         return out
 
+    @staticmethod
+    def parse_lists(raw: bytes | None) -> dict:
+        if raw is None:
+            return {"lists": []}
+        bad = ValueError("Backup lists.json is not valid, nothing was restored")
+        try:
+            info = json.loads(raw)
+        except ValueError as e:
+            raise bad from e
+        if not isinstance(info, dict) or not isinstance(info.get("lists"), list):
+            raise bad
+        for it in info["lists"]:
+            if not isinstance(it, dict) or it.get("app") not in ("radarr", "sonarr") or not isinstance(it.get("orig"), dict) or not isinstance(it.get("hb_body") or {}, dict):
+                raise bad
+        return info
+
     async def restore(self, data: bytes) -> dict:
         try:
             z = zipfile.ZipFile(io.BytesIO(data))
@@ -247,6 +296,7 @@ class Jobs:
             raise ValueError("Not a Highbarr backup")
         if sum(i.file_size for i in z.infolist()) > MAX_UNZIPPED:
             raise ValueError("Backup is too large to restore (over 500 MB unzipped)")
+        info = self.parse_lists(z.read("lists.json") if "lists.json" in z.namelist() else None)
         tmp = self.cfg / "restore.tmp.db"
         tmp.write_bytes(z.read("highbarr.db"))
         try:
@@ -261,7 +311,6 @@ class Jobs:
         if res != [("ok",)]:
             tmp.unlink(missing_ok=True)
             raise ValueError("Backup database failed its integrity check, nothing was restored")
-        info = json.loads(z.read("lists.json")) if "lists.json" in z.namelist() else {"lists": []}
         self.e.db.replace_from(str(tmp))
         tmp.unlink()
         self.e.db.x("DELETE FROM sessions")
@@ -270,16 +319,19 @@ class Jobs:
         for item in info["lists"]:
             a = self.e.arr(item["app"])
             try:
-                await a.put_list(item["orig"])
-                put += 1
-                if item.get("hb_body"):
+                hb = item.get("hb_body")
+                if item["orig"].get("id") is not None:  # Highbarr-native sources have no list in Radarr or Sonarr
+                    # filtering was on: the raw orig had auto-add on and would make the arr add rejected titles
+                    await a.put_list({**item["orig"], "enabled": True, auto_key(item["app"]): False} if hb else item["orig"])
+                    put += 1
+                if hb:
                     try:
-                        await a.get_list(item["hb_id"])
-                        await a.put_list(item["hb_body"])
+                        await a.get_list(item.get("hb_id"))
+                        await a.put_list(hb)
                     except Exception:
-                        body = {k: v for k, v in item["hb_body"].items() if k != "id"}
+                        body = {k: v for k, v in hb.items() if k != "id"}
                         new = await a.post_list(body)
-                        self.e.db.x("UPDATE lists SET hb_id=? WHERE uid=?", (new["id"], item["uid"]))
+                        self.e.db.x("UPDATE lists SET hb_id=? WHERE uid=?", (new["id"], item.get("uid")))
                         created += 1
             except Exception as ex:
                 self.e.event("warn", "Backup", f"Could not restore list {item['orig'].get('name')}: {ex}")

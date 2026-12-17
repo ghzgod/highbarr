@@ -113,7 +113,7 @@ Anything saved in the UI overrides these variables and is stored in SQLite under
 ## Security
 
 - Authentication is required from the first visit. **Disabled for Local Addresses** is available under Settings > General > Security,
-  but if Highbarr sits behind a reverse proxy, every request can look local, so leave it on **Enabled** in that case.
+  any request carrying a proxy header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP` or `CF-Connecting-IP`) is never treated as local, so behind a reverse proxy or tunnel everyone signs in.
 - Backups under `/config/Backups` contain your Radarr and Sonarr API keys. Treat them like the keys themselves.
 - Each feed URL carries a random key so only Radarr and Sonarr can read the filtered lists.
 

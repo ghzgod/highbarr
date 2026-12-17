@@ -43,22 +43,30 @@ class Arr:
             raise ArrError(f"{self.app} at {self.url} isn't answering: {type(e).__name__}") from e
         if r.status_code >= 400:
             raise ArrError(f"{self.app.title()} refused the request: {said(r)}", r.status_code, r.text)
-        return r.json() if r.content else None
+        try:
+            return r.json() if r.content else None
+        except ValueError as e:
+            raise ArrError(f"{self.app.title()} at {self.url} answered with something that is not JSON (a login page or proxy?)", r.status_code) from e
+
+    def _want(self, d, kind: type, what: str):
+        if not isinstance(d, kind):
+            raise ArrError(f"{self.app.title()} at {self.url} sent an unexpected answer for {what}")
+        return d
 
     async def status(self):
-        return await self.req("GET", "/system/status", 15)
+        return self._want(await self.req("GET", "/system/status", 15), dict, "system status")
 
     async def lists(self):
-        return await self.req("GET", "/importlist")
+        return self._want(await self.req("GET", "/importlist"), list, "import lists")
 
     async def schema(self):
         return await self.req("GET", "/importlist/schema")
 
     async def profiles(self):
-        return await self.req("GET", "/qualityprofile", 20)
+        return self._want(await self.req("GET", "/qualityprofile", 20), list, "quality profiles")
 
     async def clean_level(self) -> str:
-        return (await self.req("GET", "/config/importlist", 15)).get("listSyncLevel", "disabled")
+        return self._want(await self.req("GET", "/config/importlist", 15), dict, "list settings").get("listSyncLevel", "disabled")
 
     async def get_list(self, lid: int):
         return await self.req("GET", f"/importlist/{lid}")
@@ -112,7 +120,7 @@ class Arr:
 
     # Radarr only
     async def list_movies(self):
-        return await self.req("GET", "/importlist/movie", 600, params={"includeRecommendations": "false", "includeTrending": "false", "includePopular": "false"})
+        return self._want(await self.req("GET", "/importlist/movie", 600, params={"includeRecommendations": "false", "includeTrending": "false", "includePopular": "false"}), list, "list movies")
 
     async def lookup_movie(self, tmdb_id: int):
         r = await self.req("GET", "/movie/lookup", 60, params={"term": f"tmdb:{tmdb_id}"})
@@ -140,17 +148,21 @@ class Arr:
     # Exclusions, both apps, normalised to {id, ext, title, year}
     async def exclusions(self) -> list[dict]:
         out = []
-        if self.app == "radarr":
-            page = 1
-            while True:
-                d = await self.req("GET", "/exclusions/paged", 60, params={"page": page, "pageSize": 1000, "sortKey": "id", "sortDirection": "descending"})
-                out += [{"id": r["id"], "ext": r["tmdbId"], "title": r.get("movieTitle", ""), "year": r.get("movieYear", 0)} for r in d["records"]]
-                if page * 1000 >= d["totalRecords"] or not d["records"]:
-                    break
-                page += 1
-        else:
-            for r in await self.req("GET", "/importlistexclusion"):
-                out.append({"id": r["id"], "ext": r["tvdbId"], "title": r.get("title", ""), "year": 0})
+        try:
+            if self.app == "radarr":
+                page = 1
+                while True:
+                    d = await self.req("GET", "/exclusions/paged", 60, params={"page": page, "pageSize": 1000, "sortKey": "id", "sortDirection": "descending"})
+                    recs = self._want(d, dict, "exclusions").get("records")
+                    out += [{"id": r["id"], "ext": r["tmdbId"], "title": r.get("movieTitle", ""), "year": r.get("movieYear", 0)} for r in self._want(recs, list, "exclusions")]
+                    if page * 1000 >= d.get("totalRecords", 0) or not recs:
+                        break
+                    page += 1
+            else:
+                for r in self._want(await self.req("GET", "/importlistexclusion"), list, "exclusions"):
+                    out.append({"id": r["id"], "ext": r["tvdbId"], "title": r.get("title", ""), "year": 0})
+        except (KeyError, TypeError) as e:
+            raise ArrError(f"{self.app.title()} at {self.url} sent exclusions in an unexpected shape") from e
         return out
 
     async def add_exclusion(self, ext: int, title: str, year: int):

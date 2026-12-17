@@ -1,5 +1,6 @@
 """Notification senders. One short function per service."""
 import asyncio
+import re
 import smtplib
 from email.message import EmailMessage
 
@@ -23,11 +24,12 @@ def secret_fields(kind: str) -> list[str]:
 
 
 def redact(text: str, kind: str, c: dict) -> str:
-    for f in secret_fields(kind):
-        v = str((c or {}).get(f) or "")
-        if v:
-            text = text.replace(v, "[redacted]")
-    return text
+    # httpx errors quote the full URL (webhook tokens live in it), so every config value and every URL goes
+    vals = {str(v) for v in (c or {}).values() if isinstance(v, str) and len(v) >= 6}
+    vals |= {str((c or {}).get(f)) for f in secret_fields(kind) if (c or {}).get(f)}
+    for v in sorted(vals, key=len, reverse=True):
+        text = text.replace(v, "[redacted]")
+    return re.sub(r"https?://[^\s\"'<>]+", "[redacted]", text)
 
 
 def _email(c: dict, title: str, body: str) -> None:

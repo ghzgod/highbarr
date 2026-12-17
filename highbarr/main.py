@@ -2,6 +2,7 @@
 import json
 import logging
 import re
+import shutil
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -21,6 +22,8 @@ from .jobs import Jobs, setup_logging
 STATIC = Path(__file__).parent.parent / "static"
 OPEN = ("/login", "/api/auth/login", "/api/auth/status", "/api/auth/setup", "/favicon.ico", "/oauth.html")
 MAX_UPLOAD = 200 * 1024 * 1024
+PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip")
+BASE_RE = re.compile(r"(/[A-Za-z0-9._~-]+)+")
 SECRET_QS = re.compile(r"(?i)([?&](?:apikey|key)=)[^&\s\"]*")
 
 
@@ -64,6 +67,14 @@ def create_app(config_dir: Path | None = None, transports: dict | None = None, s
     def client_ip(request: Request) -> str:
         return request.client.host if request.client else ""
 
+    def is_local(request: Request) -> bool:
+        # a proxy or tunnel on the LAN makes internet clients look local, so any proxy header means not local
+        return not any(h in request.headers for h in PROXY_HEADERS) and auth.local_ip(client_ip(request))
+
+    def url_base() -> str:
+        b = (eng.s.get("url_base") or "").rstrip("/")
+        return b if BASE_RE.fullmatch(b) else ""
+
     def start_session(request: Request, days: int, body: dict | None = None) -> JSONResponse:
         r = JSONResponse(body or {"ok": True})
         r.set_cookie("highbarr_session", auth.new_session(db, days), max_age=days * 86400, httponly=True, samesite="lax", secure=secure_request(request))
@@ -79,7 +90,7 @@ def create_app(config_dir: Path | None = None, transports: dict | None = None, s
                 return JSONResponse({"setup_required": True}, status_code=401)
             return await call_next(request)
         ip = client_ip(request)
-        if s["auth_required"] == "local_disabled" and auth.local_ip(ip):
+        if s["auth_required"] == "local_disabled" and is_local(request):
             return await call_next(request)
         st = db.get("settings", {})
         key = request.headers.get("x-api-key") or request.query_params.get("apikey")
@@ -92,14 +103,15 @@ def create_app(config_dir: Path | None = None, transports: dict | None = None, s
             if c:
                 if throttle.locked(ip):
                     return JSONResponse({"error": "Too many failed sign-ins. Try again in a minute."}, status_code=429, headers={"Retry-After": "60"})
-                if auth.same(c[0], s["username"]) and auth.check_pw(c[1], s["password_hash"]):
+                user_ok, pw_ok = auth.same(c[0], s["username"]), auth.check_pw(c[1], s["password_hash"])  # always both, no username timing oracle
+                if user_ok and pw_ok:
                     throttle.ok(ip)
                     return await call_next(request)
                 throttle.fail(ip)
             return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Highbarr"'})
         if path.startswith("/api"):
             return JSONResponse({"error": "Not signed in"}, status_code=401)
-        return RedirectResponse("/login")
+        return RedirectResponse(url_base() + "/login")
 
     @app.middleware("http")
     async def csrf(request: Request, call_next):
@@ -139,7 +151,7 @@ def create_app(config_dir: Path | None = None, transports: dict | None = None, s
     # ---------- pages ----------
     def index() -> HTMLResponse:
         html = (STATIC / "index.html").read_text()
-        return HTMLResponse(html.replace("__HB_BASE__", (eng.s.get("url_base") or "").rstrip("/")))
+        return HTMLResponse(html.replace("__HB_BASE__", url_base()))
 
     @app.get("/oauth.html")
     async def oauth_page():
@@ -187,7 +199,8 @@ def create_app(config_dir: Path | None = None, transports: dict | None = None, s
             return JSONResponse({"setup_required": True}, status_code=401)
         if throttle.locked(ip):
             return JSONResponse({"error": "Too many failed sign-ins. Try again in a minute."}, status_code=429, headers={"Retry-After": "60"})
-        if auth.same(b.get("username"), s["username"]) and auth.check_pw(str(b.get("password") or ""), s["password_hash"]):
+        user_ok, pw_ok = auth.same(b.get("username"), s["username"]), auth.check_pw(str(b.get("password") or ""), s["password_hash"])
+        if user_ok and pw_ok:
             throttle.ok(ip)
             return start_session(request, 30 if b.get("remember") else 1)
         throttle.fail(ip)
@@ -225,14 +238,26 @@ def create_app(config_dir: Path | None = None, transports: dict | None = None, s
     async def state():
         return {**eng.state(), "config_dir": str(cfg), "mode": "Docker" if Path("/.dockerenv").exists() else "Native"}
 
+    def whole(v, what: str, floor: int = 1) -> int:
+        try:
+            if isinstance(v, bool):
+                raise TypeError
+            return max(floor, int(v))
+        except (TypeError, ValueError, OverflowError):
+            raise HTTPException(400, f"{what} must be a whole number") from None
+
     @app.post("/api/settings")
     async def settings(request: Request):
         p = await request.json()
+        if not isinstance(p, dict):
+            raise HTTPException(400, "Settings must be a JSON object")
         cur = db.get("settings", {})
         p.pop("password_hash", None)
         pw_changed = False
         if "password" in p:
             pw = p.pop("password")
+            if pw and not isinstance(pw, str):
+                raise HTTPException(400, "Password must be text")
             if pw:
                 p["password_hash"] = auth.hash_pw(pw)
                 pw_changed = True
@@ -242,18 +267,37 @@ def create_app(config_dir: Path | None = None, transports: dict | None = None, s
             raise HTTPException(400, "Unknown authentication method")
         if "auth_required" in p and p["auth_required"] not in ("enabled", "local_disabled"):
             raise HTTPException(400, "Unknown authentication requirement")
+        if "proxy" in p and not isinstance(p["proxy"], dict):
+            raise HTTPException(400, "Proxy settings must be an object")
+        if "feed_key" in p and not (isinstance(p["feed_key"], str) and p["feed_key"].strip()):
+            raise HTTPException(400, "Feed key cannot be empty")
+        if "url_base" in p:
+            ub = p["url_base"]
+            ub = ub.rstrip("/") if isinstance(ub, str) else None
+            if ub is None or (ub and not BASE_RE.fullmatch(ub)):
+                raise HTTPException(400, "URL base must be empty or look like /highbarr")
+            p["url_base"] = ub
+        if "backup_folder" in p and (p["backup_folder"].lower() == "logs" or (cfg / p["backup_folder"]).is_file()):
+            raise HTTPException(400, "That backup folder name is taken")
+        for k in ("check_hours", "confidence", "stop_wait_days", "backup_interval", "backup_retention"):
+            if k in p:
+                p[k] = whole(p[k], k)
+        if "weights" in p:
+            if not isinstance(p["weights"], dict):
+                raise HTTPException(400, "Weights must be an object")
+            p["weights"] = {k: whole(v, "weights", 0) for k, v in p["weights"].items()}
         if "proxy" in p and not p["proxy"].get("password") and not p["proxy"].get("clear_password"):
             p["proxy"].pop("password", None)
         if p.pop("regenerate_api_key", False):
             p["api_key"] = new_key()
         if p.pop("regenerate_feed_key", False):
             p["feed_key"] = new_key()
-        for k in ("check_hours", "confidence", "stop_wait_days", "backup_interval", "backup_retention"):
-            if k in p:
-                p[k] = max(1, int(p[k]))
-        if "weights" in p:
-            p["weights"] = {k: max(0, int(v)) for k, v in p["weights"].items()}
+        old_dir = jobs.backup_dir
         eng.save_settings(p)
+        if jobs.backup_dir != old_dir:
+            for f in old_dir.glob("highbarr_backup_*.zip"):
+                if not (jobs.backup_dir / f.name).exists():
+                    shutil.move(str(f), str(jobs.backup_dir / f.name))
         if "feed_key" in p and p["feed_key"] != cur.get("feed_key"):
             eng.event("warn", "Settings", "Feed key changed. Turn filtering off and on again for each list so Radarr and Sonarr get the new link.")
         if pw_changed:
@@ -542,7 +586,7 @@ def create_app(config_dir: Path | None = None, transports: dict | None = None, s
         eng.evaluate("bar")
         return {"ok": True}
 
-    @app.delete("/api/bars/{name}")
+    @app.delete("/api/bars/{name:path}")
     async def del_bar(name: str):
         if db.one("SELECT 1 FROM lists WHERE bar=?", (name,)):
             raise HTTPException(409, "A list uses this rating profile. Pick another rating profile for it first.")

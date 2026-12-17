@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs as root only long enough to give /config to PUID:PGID, then drops to that user.
 set -e
+umask 027
 if [ "$(id -u)" = "0" ]; then
   chown -R "$PUID:$PGID" /config
   exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups -- \

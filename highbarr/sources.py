@@ -189,7 +189,11 @@ async def fetch_entries(px: dict, db, uid: int, app: str, cfg: dict) -> list[dic
     if r is NOT_MODIFIED:
         return None
     r.raise_for_status()
-    return parse_any(r.text, cfg.get("kind", "auto"), app, cfg.get("mapping"))
+    try:
+        return parse_any(r.text, cfg.get("kind", "auto"), app, cfg.get("mapping"))
+    except Exception:
+        db.x("DELETE FROM kv WHERE key=?", (f"cond:src:{uid}",))  # else the stored ETag answers 304 forever and the source never recovers
+        raise
 
 
 async def test_source(px: dict, app: str, cfg: dict) -> str:
