@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from highbarr import auth, net
 from highbarr.arr import list_status, make_highbarr_list
 from highbarr.main import create_app
-from highbarr.score import STARTER_BARS, score, verdict
+from highbarr.score import STARTER_BARS, score, title_match, verdict
 
 W = {"IMDb": 40, "TMDb": 20, "Rotten Tomatoes": 20, "Metacritic": 20}
 ST = {"unreleased": "rated", "missing": "wait", "stop_wait_days": 14}
@@ -43,6 +43,14 @@ def test_verdicts():
     assert verdict(w, B, ST)[0] == "w"
     assert verdict(w, B, ST, first_seen=1.0, now=1e9)[0] == "h"
     assert verdict(mv(), B, ST, allowed=True)[2] == ""
+
+
+def test_title_bans_match_wildcards_and_beat_pending():
+    assert title_match("WWE Raw: John Cena Classic", "wwe") and title_match("WWE Raw: John Cena Classic", "WWE*Classic")
+    assert not title_match("Strawberry", "WWE*Raw") and not title_match("Anything", " ")
+    B = dict(STARTER_BARS["Default"], nevertitle=["WWE"])
+    assert verdict(mv(t="WWE Raw: John Cena Classic", iv=12), B, ST)[:2] == ("h", 'Title contains "WWE"')
+    assert verdict(mv(t="WWE Wrestlepalooza", st="a", iv=0), B, ST)[0] == "h"
 
 
 def test_allowed_reason_names_override():
@@ -566,3 +574,17 @@ def test_restore_rejects_corrupt_db(env):
     r = c.post("/api/backups/restore", files={"file": ("b.zip", buf.getvalue())})
     assert r.status_code == 400
     assert c.get("/api/state").status_code == 200
+
+
+def test_owned_title_churn_writes_no_history(env, monkeypatch):
+    c, f, app = env
+    prime(c)
+    eng = app.state.eng
+    monkeypatch.setitem(eng.raw[603], "exist", True)
+    eng.prev.clear()  # the title dropped off the list and came back
+    eng.evaluate("check")
+    assert c.get("/api/history").json()["total"] == 0
+    monkeypatch.setitem(eng.raw[603], "exist", False)
+    eng.prev.clear()
+    eng.evaluate("check")
+    assert [r["e"] for r in c.get("/api/history").json()["rows"]] == ["c"]

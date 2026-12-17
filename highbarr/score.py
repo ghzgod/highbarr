@@ -1,4 +1,5 @@
 """Scoring and verdict rules. Mirrors the approved mockup's blend, verdict and barVerdict."""
+import re
 import time
 
 PRIOR = 6.0
@@ -74,6 +75,14 @@ def bar_desc(B: dict) -> list[list[str]]:
     return d
 
 
+def title_match(title: str, pat: str) -> bool:
+    """Case-insensitive 'contains'; a * in the pattern matches any run of characters (WWE*Raw)."""
+    pat = pat.strip()
+    if not pat:
+        return False
+    return re.search(".*".join(map(re.escape, pat.split("*"))), title, re.I) is not None
+
+
 def allowed_reason(base_v: str, base_why: str) -> str:
     """Reason text for a title the user allowed, naming what the allow overrode."""
     lead = {"c": "Accepted anyway", "h": "Otherwise rejected", "w": "Otherwise pending"}.get(base_v)
@@ -93,19 +102,19 @@ def verdict(m: dict, B: dict, st: dict, allowed: bool = False, blocked: str | No
     if allowed:
         base_v, base_why, _ = verdict(m, B, st, False, None, first_seen, min_override, now)
         return "c", allowed_reason(base_v, base_why), ""
+    # bans come before the unreleased checks so an announced title on a banned pattern never sits in Pending
+    g = next((x for x in m.get("g", []) if x in B.get("never", [])), None)
+    if g:
+        return "h", "Genre is " + g, ""
+    w = next((x for x in B.get("nevertitle", []) if title_match(m.get("t") or "", x)), None)
+    if w:
+        return "h", f'Title contains "{w}"', ""
     unreleased = m.get("st") != "r"
     policy = st.get("unreleased", "rated")
     if unreleased and policy == "released":
         return "w", ("Announced, pending until released" if m.get("st") == "a" else "In cinemas, pending until released"), ""
     if unreleased and policy == "rated" and iv < need:
         return "w", ("Announced, pending until rated" if m.get("st") == "a" else "In cinemas, pending until rated"), ""
-    g = next((x for x in m.get("g", []) if x in B.get("never", [])), None)
-    if g:
-        return "h", "Genre is " + g, ""
-    t = (m.get("t") or "").lower()
-    w = next((x for x in B.get("nevertitle", []) if x and x.lower() in t), None)
-    if w:
-        return "h", f'Title contains "{w}"', ""
     if B.get("cert") and m.get("cert") not in B["cert"]:
         return "h", "Rated " + (m.get("cert") or "unrated"), ""
     def rest() -> tuple[str, str, str]:

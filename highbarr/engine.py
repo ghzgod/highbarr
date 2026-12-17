@@ -447,7 +447,8 @@ class Engine:
                     hist.append((now, "n", uid, m["t"], m["y"], lr["uid"], "Added to the library", lr["app"].title()))
                 if prev and prev[0] == v:
                     continue
-                if record and not why.startswith(("Allowed by you", "Excluded by you")):
+                # a title already in the library is never added again, so its verdict is moot: keep it out of History and notifications
+                if record and not m.get("exist") and not why.startswith(("Allowed by you", "Excluded by you")):
                     ev = "r" if prev and prev[0] in ("h", "w") and v == "c" else ("x" if v == "b" else v)
                     if not (notify_skip and lr["uid"] in notify_skip):
                         hist.append((now, ev, uid, m["t"], m["y"], lr["uid"], why, lr["app"].title() if v == "c" else None))

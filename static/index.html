@@ -1128,6 +1128,7 @@ const setCb=(id,on)=>$('#'+id).classList.toggle('on',!!on);
 
 /* verdicts and scores come from the server; only the bar-preview slider re-decides a score-line verdict */
 const barMin={};
+const titleMatch=(t,p)=>{p=p.trim();return !!p&&new RegExp(p.split('*').map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('.*'),'i').test(t||'')};
 function verdict(m,L,minOverride){const d=m.vd[L]||['w','Not checked yet',''],min=minOverride??barMin[L];
   if(d[2]==='score'&&min!=null&&m.s!=null)return m.s<min?{v:'h',r:'Score '+m.s.toFixed(1)+', under '+min.toFixed(1)}:{v:'c',r:'Score '+m.s.toFixed(1)};
   return{v:d[0],r:d[1]}}
@@ -1380,7 +1381,7 @@ function openTitle(id,seq){const m=byId.get(id);if(!m)return;dmId=id;if(seq)dmSe
       ${B.lang?rule((m.lang||'').toLowerCase()===B.lang.toLowerCase(),`Language is ${esc(B.lang)} (is ${esc(m.lang||'unknown')})`):''}
       ${B.cert?rule(B.cert.includes(m.cert),`Rated ${esc(B.cert.join(' or '))} (is ${esc(m.cert||'unrated')})`):''}
       ${B.never?rule(!m.g.some(g=>B.never.includes(g)),'Genre is not '+esc(B.never.join(' or '))):''}
-      ${B.nevertitle?rule(!B.nevertitle.some(w=>m.t.toLowerCase().includes(w.toLowerCase())),'Title does not contain '+esc(B.nevertitle.join(' or '))):''}
+      ${B.nevertitle?rule(!B.nevertitle.some(w=>titleMatch(m.t,w)),'Title does not contain '+esc(B.nevertitle.join(' or '))):''}
       ${B.rt?rule(m.rt?m.rt>=B.rt:null,`Accepted if Rotten Tomatoes ${B.rt}%+ (${m.rt?'has '+m.rt+'%':'no RT score'})`):''}
       ${B.allowg?rule(m.g.some(g=>B.allowg.includes(g))?true:null,`Accepted if genre ${esc(B.allowg.join(' or '))}`):''}
     </ul>
@@ -1437,7 +1438,7 @@ let histPage=0,histF='all';
 const EV={c:['Accepted','success'],h:['Rejected','danger'],w:['Pending','wait'],n:['Added','success'],r:['Accepted on Re-check','success'],b:['Excluded',''],a:['Allowed','success'],x:['Excluded',''],d:['Deleted','danger']};
 let HEV=[];
 async function renderHist(){let j;try{j=await api(`/api/history?filter=${histF}&page=${histPage}&size=${HP}`)}catch(e){return}
-  HEV=j.rows.map(r=>({e:r.e,m:byId.get(r.uid),t:r.title,y:r.year,L:LISTS[r.list_uid]?r.list_uid:null,r:r.rule,to:r.sent_to,d:dt(r.ts)}));
+  HEV=j.rows.map(r=>({e:r.e,u:r.uid,m:byId.get(r.uid),t:r.title,y:r.year,L:LISTS[r.list_uid]?r.list_uid:null,r:r.rule,to:r.sent_to,d:dt(r.ts)}));
   const pages=Math.max(1,Math.ceil(j.total/HP));histPage=Math.min(histPage,pages-1);
   $('#histbody').innerHTML=HEV.map((e,i)=>`<tr class="go" onclick="openHist(${i})"><td><span class="lbl ${EV[e.e][1]}">${EV[e.e][0]}</span></td><td><a>${esc(e.m?e.m.t:e.t)}</a></td><td class="hs mut">${e.L?esc(short(LISTS[e.L].n)):'Exclusions'}</td><td class="hs">${e.e==='n'&&e.to?`<span class="lbl ${e.to.toLowerCase()}">${e.to}</span> `:''}${esc(e.r)}</td><td class="mut">${e.d}</td><td class="r"><button class="icb" title="Details" onclick="event.stopPropagation();openHist(${i})">${I('info')}</button></td></tr>`).join('');
   $('#histpager').innerHTML=pager(j.total,histPage,pages,'histPage','renderHist');
@@ -1448,7 +1449,10 @@ function openHist(i){const e=HEV[i],m=e.m,app=e.L?LISTS[e.L].app:(m?m.app:'radar
   <dt>List</dt><dd>${e.L?esc(short(LISTS[e.L].n)):'None, synced from exclusions'}</dd>${e.L?`<dt>Rating Profile</dt><dd>${LISTS[e.L].bar}</dd>`:''}<dt>Rule</dt><dd>${esc(e.r)}</dd>
   ${m?`<dt>Highbarr Score</dt><dd>${m.s==null?'None':m.s.toFixed(1)}</dd><dt>Ratings</dt><dd>IMDb ${m.imdb?m.imdb.toFixed(1):'None'} (${fmt(m.iv)} votes), TMDb ${m.tmdb||'None'}, RT ${m.rt?m.rt+'%':'None'}, Metacritic ${m.mc||'None'}</dd>`:''}
   ${e.e==='n'?`<dt>Added To</dt><dd>${esc(e.to||'')}</dd>`:''}<dt>Read Through</dt><dd>${cap(app)} ${app==='radarr'?'import list, GET /api/v3/importlist/movie':'list source, read by Highbarr'}</dd><dt>Date</dt><dd>${e.d}</dd></dl>`;
-  const b=$('#hdopen');b.disabled=!m;b.onclick=()=>m&&openTitle(m.id,HEV.filter(x=>x.m).map(x=>x.m.id));location.hash='histd'}
+  // a title that has left every list has no in-app page, so open it on TMDb or TheTVDB instead of disabling the button
+  const b=$('#hdopen'),ext=e.u>0?`https://www.themoviedb.org/movie/${e.u}`:`https://thetvdb.com/?tab=series&id=${-e.u}`;
+  b.textContent=m?'Open Title':e.u>0?'Open on TMDb':'Open on TheTVDB';b.disabled=false;
+  b.onclick=()=>m?openTitle(m.id,HEV.filter(x=>x.m).map(x=>x.m.id)):window.open(ext,'_blank','noopener');location.hash='histd'}
 /* bars */
 function renderBars(){
   const AI=a=>`<span class="lbl ${a}"><svg class="app" aria-hidden="true"><use href="#i-${a}"/></svg>${cap(a)}</span>`;
@@ -1523,7 +1527,7 @@ function drawBar(){const E=EB,d=ST.settings.stop_wait_days;
 function ebAdd(sec){ebRead();const o=RULES[sec].filter(([k])=>!EB.on[k]);if(!o.length){toast('Every condition in this group is already in use');return}
   dlgOpen('Add Condition',`<div class="cards">${o.map(([k,n])=>`<a class="card sm" href="#dlg" onclick="ruleForm('${sec}','${k}');return false"><div class="nm">${esc(n)}</div></a>`).join('')}</div>`,'<a class="btn" href="#editbar">Cancel</a>')}
 const RFORM={year:['Year','number','Released in or after this year',2000],runtime:['Runtime','number','Minimum minutes',80],lang:['Original Language','text','For example English',''],cert:['Certification','text','Comma separated, for example PG-13, R',''],
-  never:['Genre','text','Comma separated. A title with any of these is rejected',''],nevertitle:['Title Contains','text','Comma separated. A title containing any of these is rejected',''],rt:['Rotten Tomatoes Critics','number','Percent. A title at or above this is accepted even when a required condition fails',60],allowg:['Genre','text','Comma separated. A title in any of these is accepted even when a required condition fails','']};
+  never:['Genre','text','Comma separated. A title with any of these is rejected',''],nevertitle:['Title Contains','text','Comma separated. A title containing any of these is rejected, even before release. Use * as a wildcard, for example WWE*Raw',''],rt:['Rotten Tomatoes Critics','number','Percent. A title at or above this is accepted even when a required condition fails',60],allowg:['Genre','text','Comma separated. A title in any of these is accepted even when a required condition fails','']};
 function ruleForm(sec,k){const f=RFORM[k];
   dlgOpen('Add '+f[0]+' Condition',fg(f[0],`<input class="inp" id="ar-v" type="${f[1]}" value="${esc(f[3])}">`,f[2]),'<a class="btn" href="#editbar">Cancel</a><button class="btn ok" id="ar-save">Save</button>');
   $('#ar-save').onclick=()=>{const v=$('#ar-v').value.trim();if(!v){toast('Enter a value');return}
